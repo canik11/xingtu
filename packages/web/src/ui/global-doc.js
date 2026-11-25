@@ -21,6 +21,7 @@ import { getEntity, refreshOutline } from '../outline.js';
 import { rebuildFocus } from '../focus.js';
 import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
+import { isNodeCollapsed, setAllCollapsed, setBlockCollapsed, setNodeCollapsed } from './fold-prefs.js';
 import * as sfx from '../audio/sfx.js';
 
 const NOTE_LIMIT = 2000;
@@ -29,7 +30,6 @@ let dragState = null;
 let dropTarget = null;
 // 按住的位置是否落在正文里：落在正文里是「选字」，不该拖整行。
 let pressOnText = false;
-const collapsedNodes = new Set();
 
 function categoryName(id) {
   return (data.categories || []).find((c) => c.id === id)?.name || '未分类';
@@ -69,7 +69,7 @@ function blockRow(block, nodeId, parentId, index, depth) {
 
 function nodeSection(node) {
   const note = node.note || [];
-  const collapsed = collapsedNodes.has(node.id);
+  const collapsed = isNodeCollapsed(node.id);
   const rows = note.map((block, i) => blockRow(block, node.id, null, i, 0)).join('');
   return `
     <section class="doc-node${collapsed ? ' is-collapsed' : ''}" data-node-id="${esc(node.id)}">
@@ -158,8 +158,10 @@ function toggleFold(id) {
   // 注意不能用真假判断返回值：展开后是 false，会被误当成失败而跳过重绘。
   const collapsed = toggleBlock(owner.node.note, id);
   if (collapsed === null) return;
+  // 折叠状态另存为本机 UI 偏好，重启后保持。
+  setBlockCollapsed(id, collapsed);
   sfx.docFold(!collapsed);
-  // 折叠只是视图状态，不点亮「未保存」提示。
+  // 折叠只是视图状态，不点亮「未保存」提示，也不记撤销。
   scheduleSave({ silent: true });
   render();
 }
@@ -168,7 +170,7 @@ function addBlock(nodeId) {
   const node = data.nodes.find((n) => n.id === nodeId);
   if (!node) return;
   const block = appendRootBlock(node.note || (node.note = []));
-  collapsedNodes.delete(nodeId);
+  setNodeCollapsed(nodeId, false);
   refreshAfterStructure();
   render(block.id, 'end');
   sfx.docAdd();
@@ -176,25 +178,26 @@ function addBlock(nodeId) {
 }
 
 function toggleNodeFold(nodeId) {
-  const wasCollapsed = collapsedNodes.has(nodeId);
-  if (wasCollapsed) collapsedNodes.delete(nodeId);
-  else collapsedNodes.add(nodeId);
+  const wasCollapsed = isNodeCollapsed(nodeId);
+  setNodeCollapsed(nodeId, !wasCollapsed);
   sfx.docFold(wasCollapsed);
   render();
 }
 
 function collapseAll(value) {
-  collapsedNodes.clear();
-  if (value) for (const node of data.nodes || []) collapsedNodes.add(node.id);
+  const blockIds = [];
   const walk = (list) => {
     for (const block of list || []) {
       if (block.children && block.children.length) {
         block.collapsed = value;
+        blockIds.push(block.id);
         walk(block.children);
       }
     }
   };
   for (const node of data.nodes) walk(node.note || []);
+  const nodeIds = (data.nodes || []).map((node) => node.id);
+  setAllCollapsed(blockIds, nodeIds, value);
   scheduleSave({ silent: true });
   sfx.docFold(!value);
   render();
@@ -323,7 +326,7 @@ function commitDrop() {
     endDrag();
     return false;
   }
-  collapsedNodes.delete(target.nodeId);
+  setNodeCollapsed(target.nodeId, false);
   refreshAfterStructure();
   const movedText = result.block.text || '未命名条目';
   endDrag();

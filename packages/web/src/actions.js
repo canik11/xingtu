@@ -19,6 +19,8 @@ import {
 import { el, esc } from './lib/dom.js';
 import { ui, view } from './state.js';
 import { data, index, isDirty, replaceData, reindex, saveNow, scheduleSave, snapshot, storageAvailable } from './store.js';
+import { applyAppearancePrefs } from './mastery.js';
+import { applyFoldPrefs } from './ui/fold-prefs.js';
 import { fitView, zoomAt, center3DScene, worldToScreen } from './camera.js';
 import { heat } from './layout.js';
 import { enterLocal, enterSphere } from './navigation.js';
@@ -429,6 +431,9 @@ function applyLoadedData(norm) {
   if (isPanelOpen()) closePanel(true);
   ui.selection = null;
   replaceData(norm);
+  // 导入的是知识内容：外观与折叠继续沿用本机 UI 偏好。
+  applyAppearancePrefs();
+  applyFoldPrefs(data);
   refreshOutline();
   enterSphere(false);
   heat(0.3);

@@ -17,6 +17,7 @@ import { clamp } from '@starmap/core';
 import { el, esc, closest, setDockVisible } from '../lib/dom.js';
 import { ui, view } from '../state.js';
 import { data, index, scheduleSave } from '../store.js';
+import { setBlockCollapsed } from './fold-prefs.js';
 import { center3DScene } from '../camera.js';
 import { onPanelGeometryChanged } from '../navigation.js';
 import { fitFocus, rebuildFocus } from '../focus.js';
@@ -673,9 +674,12 @@ function deleteNoteBlock(blockId) {
 function toggleNoteBlock(blockId) {
   const n = panelNode();
   if (!n) return;
-  if (toggleBlock(n.note, blockId) === null) return;
+  const collapsed = toggleBlock(n.note, blockId);
+  if (collapsed === null) return;
+  // 折叠是本机视图偏好：写独立存储，不点亮未保存、不进撤销。
+  setBlockCollapsed(blockId, collapsed);
   renderNoteTab(n);
-  scheduleSave();
+  scheduleSave({ silent: true });
 }
 
 /* ---------------------- 笔记输入事件 ---------------------- */

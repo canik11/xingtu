@@ -22,12 +22,13 @@ import { startIntroTransition } from './scene/transition.js';
 import { mountIntro, playIntro, destroyIntro, showIntroPrompt, hideIntroPrompt } from './ui/intro.js';
 import { onQualityChange, quality, qualitySnapshot } from './quality.js';
 import { getOutline, getEntity, refreshOutline } from './outline.js';
-import { appearanceConfig, edgeIsMastered, toggleMastery } from './mastery.js';
+import { appearanceConfig, applyAppearancePrefs, edgeIsMastered, toggleMastery } from './mastery.js';
 import { bindAddModal } from './ui/add-modal.js';
 import { bindConfirm, askConfirm } from './ui/confirm.js';
 import { bindAppearance, refreshAppearance } from './ui/appearance.js';
 import { bindShapeBar } from './ui/shape-bar.js';
 import { bindGlobalDoc, refreshGlobalDoc } from './ui/global-doc.js';
+import { applyFoldPrefs } from './ui/fold-prefs.js';
 import { showFatal, toast } from './ui/feedback.js';
 import { canFetchKbPath, fetchKnowledge, getKbPath, isDefaultKbPath } from './kb-path.js';
 import { restoreKbFile } from './kb-file.js';
@@ -137,6 +138,9 @@ async function boot() {
       /* 路径不可用时静默回退到内置演示库。 */
     }
   }
+  // 外观与折叠是本机 UI 偏好：知识库载入后再套用，保证打开软件时界面样式不变。
+  applyAppearancePrefs();
+  applyFoldPrefs(data);
   const missing = ensurePositions(data, index.categoryMap, randRange);
   reindex();
 
@@ -181,6 +185,9 @@ async function boot() {
   syncNav();
 
   bindRestore(() => {
+    // 撤销只回退知识内容，外观和折叠仍以本机 UI 偏好为准。
+    applyAppearancePrefs();
+    applyFoldPrefs(data);
     closePanel(true);
     ui.selection = null;
     reindex();

@@ -4,6 +4,10 @@
 
 const MAX_VOICES = 40;
 
+// 基础响度倍率：滑杆仍保持 0–1 的语义，但整体输出比原来大 30%。
+// 峰值交给后面的压缩器兜住，避免同时发声多时直接削波。
+const OUTPUT_GAIN = 1.3;
+
 let ctx = null;
 let master = null;
 let dryBus = null;
@@ -91,7 +95,7 @@ function build() {
   compressor.release.value = 0.26;
 
   master = ctx.createGain();
-  master.gain.value = volume;
+  master.gain.value = volume * OUTPUT_GAIN;
 
   dryBus = ctx.createGain();
   dryBus.gain.value = 1;
@@ -143,11 +147,12 @@ export function setMasterVolume(value) {
   volume = clamp(Number(value) || 0, 0, 1);
   if (!ctx || !master) return;
   const t = ctx.currentTime;
+  const gain = volume * OUTPUT_GAIN;
   try {
     master.gain.cancelScheduledValues(t);
-    master.gain.setTargetAtTime(volume, t, 0.04);
+    master.gain.setTargetAtTime(gain, t, 0.04);
   } catch (err) {
-    master.gain.value = volume;
+    master.gain.value = gain;
   }
 }
 

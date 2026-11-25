@@ -118,6 +118,62 @@ function invalidateScaledAppearance() {
   cachedScaledConfig = null;
 }
 
+/* ------------------------- 本机外观偏好 ------------------------- */
+// 外观（颜色 / 亮度 / 大小）属于 UI 样式：只写 localStorage，
+// 不参与知识内容比对、不点亮「未保存」、也不进 Ctrl+Z / Ctrl+Y。
+// 首次打开时把旧版随知识库保存的 appearance 迁移过来。
+const APPEARANCE_KEY = 'starmap.appearance.v1';
+const APPEARANCE_VERSION = 1;
+
+function appearanceStore() {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch (e) {
+    return null;
+  }
+}
+
+function readStoredAppearance() {
+  const store = appearanceStore();
+  if (!store) return null;
+  try {
+    const parsed = JSON.parse(store.getItem(APPEARANCE_KEY) || 'null');
+    if (!parsed || parsed.version !== APPEARANCE_VERSION) return null;
+    return parsed.appearance && typeof parsed.appearance === 'object' ? parsed.appearance : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 把当前外观写进本机偏好（不碰知识库保存状态）。 */
+export function persistAppearance() {
+  const store = appearanceStore();
+  if (!store) return;
+  try {
+    store.setItem(
+      APPEARANCE_KEY,
+      JSON.stringify({ version: APPEARANCE_VERSION, appearance: appearanceConfig() })
+    );
+  } catch (e) {
+    /* 隐私模式/配额满：本次仍按内存配置生效 */
+  }
+}
+
+/**
+ * 打开软件 / 切换知识库后调用：本机外观优先，
+ * 这样导入别的知识库也不会把界面配色改掉。
+ */
+export function applyAppearancePrefs() {
+  if (!data) return;
+  const stored = readStoredAppearance();
+  if (stored) {
+    data.appearance = stored;
+    invalidateScaledAppearance();
+  } else {
+    persistAppearance();
+  }
+}
+
 export function setGlobalAppearance(kind, value) {
   if (kind !== 'defaultColor' && kind !== 'masteredColor') return;
   const config = ensureAppearance();
@@ -126,7 +182,7 @@ export function setGlobalAppearance(kind, value) {
   config[kind] = color;
   data.appearance = config;
   invalidateScaledAppearance();
-  scheduleSave();
+  persistAppearance();
 }
 
 export function setScaleAppearance(kind, value) {
@@ -135,7 +191,7 @@ export function setScaleAppearance(kind, value) {
   config[kind] = normalizeScale(value, DEFAULT_APPEARANCE[kind]);
   data.appearance = config;
   invalidateScaledAppearance();
-  scheduleSave();
+  persistAppearance();
 }
 
 export function setCourseAppearance(courseId, kind, value) {
@@ -148,7 +204,7 @@ export function setCourseAppearance(courseId, kind, value) {
   config.courses[courseId] = override;
   data.appearance = config;
   invalidateScaledAppearance();
-  scheduleSave();
+  persistAppearance();
 }
 
 export function clearCourseAppearance(courseId) {
@@ -157,7 +213,7 @@ export function clearCourseAppearance(courseId) {
   delete config.courses[courseId];
   data.appearance = config;
   invalidateScaledAppearance();
-  scheduleSave();
+  persistAppearance();
 }
 
 export function resetAppearance() {
@@ -173,7 +229,7 @@ export function resetAppearance() {
     courses: {}
   };
   invalidateScaledAppearance();
-  scheduleSave();
+  persistAppearance();
 }
 
 export function courseIdOf(entityOrId) {

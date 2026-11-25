@@ -38,16 +38,29 @@ let saveTimer = 0;
 
 /* ------------------------- 未保存状态 ------------------------- */
 // 是否未保存按“内容指纹”判断：改了又改回去等于没改，不该继续亮月亮。
-// 指纹只取可存盘的数据，不含相机视角（转视角不算修改）。
+// 指纹只取知识大纲内容：不含相机视角、外观配置、折叠状态（这些是本机 UI 偏好）。
 let savedFingerprint = '';
 let dirty = false;
 const saveListeners = new Set();
 
+/** 去掉不影响知识内容的字段，返回可比较的快照。 */
+function stripViewState(snap) {
+  delete snap.view;
+  delete snap.appearance;
+  const walk = (list) => {
+    for (const block of list || []) {
+      delete block.collapsed;
+      if (block.children) walk(block.children);
+    }
+  };
+  for (const node of snap.nodes || []) walk(node.note);
+  return snap;
+}
+
 function contentFingerprint() {
   if (!data) return '';
   try {
-    const snap = serializeData(data, cam);
-    delete snap.view;
+    const snap = stripViewState(serializeData(data, cam));
     return JSON.stringify(snap);
   } catch (e) {
     return '';
@@ -94,6 +107,7 @@ const UNDO_LIMIT = 50;
 const undoStack = [];
 const redoStack = [];
 let lastCommitted = null;
+let lastCommittedFingerprint = '';
 let lastPushAt = 0;
 let restoring = false;
 let restoreListener = null;
@@ -108,6 +122,7 @@ export function markBaseline() {
   undoStack.length = 0;
   redoStack.length = 0;
   lastCommitted = JSON.stringify(snapshot());
+  lastCommittedFingerprint = contentFingerprint();
   lastPushAt = 0;
   acceptSaved();
 }
@@ -124,21 +139,29 @@ function rememberForUndo() {
   if (restoring) return;
   const now = Date.now();
   const text = JSON.stringify(snapshot());
+  const fingerprint = contentFingerprint();
   if (lastCommitted === null) {
+    lastCommitted = text;
+    lastCommittedFingerprint = fingerprint;
+    return;
+  }
+  // 只改了折叠/外观这类视图状态：更新快照，但不新增撤销点、不亮未保存。
+  if (fingerprint === lastCommittedFingerprint) {
     lastCommitted = text;
     return;
   }
-  if (text === lastCommitted) return;
   // 连续输入合并成一步：700ms 内的连续修改不再新增撤销点。
   if (now - lastPushAt < 700) {
     redoStack.length = 0;
     lastCommitted = text;
+    lastCommittedFingerprint = fingerprint;
     return;
   }
   undoStack.push(lastCommitted);
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   redoStack.length = 0;
   lastCommitted = text;
+  lastCommittedFingerprint = fingerprint;
   lastPushAt = now;
 }
 
@@ -155,6 +178,7 @@ function applySnapshot(text) {
     data = norm;
     rebuild();
     lastCommitted = JSON.stringify(snapshot());
+    lastCommittedFingerprint = contentFingerprint();
     lastPushAt = 0;
     // 撤销/重做只改内存，不写盘：有没有未保存交给内容比对判断。
     publishSaveState();
