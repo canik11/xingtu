@@ -9,6 +9,7 @@ import {
   isBlockDescendant,
   moveNoteBlock,
   outdentBlock,
+  pasteIntoNote,
   removeBlock,
   splitBlock,
   toggleBlock
@@ -466,6 +467,47 @@ function onDocInput(event) {
   setStatus('未保存 · 按 Ctrl+S 保存');
 }
 
+// 粘贴只取纯文本：从网页/聊天窗口复制来的内容带着自己的颜色、白底和列表结构，
+// 直接让浏览器插进 contenteditable 会把条目样式中断成一截白框，还会让多行粘成一行。
+function onDocPaste(event) {
+  const text = event.target.closest ? event.target.closest('.doc-text') : null;
+  if (!text) return;
+  const owner = ownerOf(text.closest('.doc-row')?.dataset.nid);
+  if (!owner) return;
+  const raw = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+  if (!raw) return;
+  event.preventDefault();
+
+  const lines = raw
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.replace(/^\s*[-*•]\s+/, '').trimEnd());
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!lines.length) return;
+
+  if (lines.length === 1) {
+    // 单行：用浏览器插入纯文本，选区替换和光标位置都交给它处理。
+    document.execCommand('insertText', false, lines[0]);
+    owner.block.text = currentText(text).slice(0, NOTE_LIMIT);
+    scheduleSave();
+    setStatus('未保存 · 按 Ctrl+S 保存');
+    return;
+  }
+
+  // 多行：先删掉选中的字，再按条目拆开——第一行留在当前条目，其余顺次成为后续同级条目。
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount && !sel.isCollapsed) {
+    const range = sel.getRangeAt(0);
+    if (text.contains(range.commonAncestorContainer)) range.deleteContents();
+  }
+  const result = pasteIntoNote(owner.node.note, owner.block.id, caretOffset(text), currentText(text), raw);
+  if (!result.ok) return;
+  refreshAfterStructure();
+  render(result.focusId, 'end');
+  sfx.docAdd();
+  setStatus('已粘贴为多条大纲');
+}
+
 function onDocKeydown(event) {
   const text = event.target.closest('.doc-text');
   if (!text) return;
@@ -634,6 +676,7 @@ export function bindGlobalDoc() {
   el.docExpandAll.addEventListener('click', () => collapseAll(false));
   el.docBody.addEventListener('input', onDocInput);
   el.docBody.addEventListener('keydown', onDocKeydown);
+  el.docBody.addEventListener('paste', onDocPaste);
   el.docBody.addEventListener('click', onDocClick);
   el.docBody.addEventListener('dblclick', onDocDoubleClick);
   el.docBody.addEventListener('mousedown', (event) => {
