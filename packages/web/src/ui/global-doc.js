@@ -213,7 +213,7 @@ function startDrag(event) {
   if (!row) return;
   const owner = ownerOf(row.dataset.nid);
   if (!owner) return;
-  dragState = { id: row.dataset.nid, nodeId: row.dataset.node, block: owner.block };
+  dragState = { id: row.dataset.nid, nodeId: row.dataset.node, block: owner.block, row };
   // 部分 WebView2 版本把 dataTransfer 当成只读对象，写属性会抛异常；
   // 这里容忍失败，拖拽本身不依赖它。
   try {
@@ -229,11 +229,19 @@ function startDrag(event) {
 }
 
 function endDrag() {
+  const row = dragState?.row || null;
+  const anchorTop = row && row.isConnected ? row.getBoundingClientRect().top : null;
+  const scroll = el.docBody ? el.docBody.scrollTop : 0;
   dragState = null;
   clearDropMarks();
   document.body.classList.remove('doc-dragging');
   el.docLayer.classList.remove('is-dragging');
   el.docBody.querySelectorAll('.is-dragging').forEach((row) => row.classList.remove('is-dragging'));
+  // 投放区收起会让文档整体变矮：补偿滚动位置，松手时视野不跳。
+  if (row && row.isConnected && anchorTop !== null) {
+    const shift = row.getBoundingClientRect().top - anchorTop;
+    if (shift) el.docBody.scrollTop = scroll + shift;
+  }
   setStatus('');
 }
 
@@ -381,10 +389,15 @@ function onPointerMove(event) {
   if (!drag.active) {
     if (Math.hypot(drag.lastX - drag.startX, drag.lastY - drag.startY) < 6) return;
     drag.active = true;
-    dragState = { id: drag.id, nodeId: drag.nodeId, block: drag.block };
+    dragState = { id: drag.id, nodeId: drag.nodeId, block: drag.block, row: drag.row };
+    // 投放区一展开就会把整篇文档撑高：先记下这一行的视口位置，
+    // 展开后把滚动量补回来，拖动时视野才不会自己往上蹿。
+    const anchorTop = drag.row.getBoundingClientRect().top;
     el.docLayer.classList.add('is-dragging');
     drag.row.classList.add('is-dragging');
     document.body.classList.add('doc-dragging');
+    const shift = drag.row.getBoundingClientRect().top - anchorTop;
+    if (shift) el.docBody.scrollTop += shift;
     setStatus('拖动到目标位置');
     sfx.docPick();
   }
