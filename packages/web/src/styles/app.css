@@ -2281,3 +2281,28 @@ body.has-unsaved .save-orb {
 body.doc-dragging { user-select: none; cursor: grabbing; }
 body.doc-dragging .doc-text { cursor: grabbing; }
 
+/* 富文本：`行内代码` 与 $数学公式$（只在非编辑态渲染，点进去会切回纯文本）。 */
+.rt-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(140, 175, 230, .13);
+  border: 1px solid rgba(150, 190, 255, .16);
+  color: #e6d9a8;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: .92em;
+  white-space: pre-wrap;
+}
+.rt-math {
+  display: inline;
+  padding: 0 1px;
+  color: #dfeaff;
+}
+.rt-math .katex { font-size: 1em; }
+.rt-math .katex-display { margin: .2em 0; }
+.rt-math-error {
+  color: #ff9b9b;
+  text-decoration: underline dotted rgba(255, 155, 155, .55);
+}
+.doc-text.is-rich,
+.note-text.is-rich { cursor: text; }
+

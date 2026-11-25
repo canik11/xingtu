@@ -23,6 +23,7 @@ import { rebuildFocus } from '../focus.js';
 import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
 import { isNodeCollapsed, setAllCollapsed, setBlockCollapsed, setNodeCollapsed } from './fold-prefs.js';
+import { hasRichText, placeCaretFromPoint, renderRichText } from '../math/rich-text.js';
 import * as sfx from '../audio/sfx.js';
 
 const NOTE_LIMIT = 2000;
@@ -62,8 +63,8 @@ function blockRow(block, nodeId, parentId, index, depth) {
       ${hasKids
         ? `<button class="doc-fold" type="button" data-fold="${esc(block.id)}" aria-label="${block.collapsed ? '展开' : '折叠'}">${block.collapsed ? '▸' : '▾'}</button>`
         : '<span class="doc-fold is-leaf"></span>'}
-      <div class="doc-text" contenteditable="true" spellcheck="false" role="textbox"
-        aria-label="大纲条目">${esc(block.text)}</div>
+      <div class="doc-text${hasRichText(block.text) ? ' is-rich' : ''}" contenteditable="true" spellcheck="false" role="textbox"
+        aria-label="大纲条目"${hasRichText(block.text) ? ' data-rich="1"' : ''}>${hasRichText(block.text) ? renderRichText(block.text) : esc(block.text)}</div>
       ${masteryButton}
     </div>${children}`;
 }
@@ -98,10 +99,57 @@ function render(focusId = null, caret = 'end') {
   if (focusId) requestAnimationFrame(() => focusBlock(focusId, caret));
 }
 
+// 渲染态与编辑态的切换：条目里出现 $公式$ 或 `代码` 时，非编辑态显示渲染结果；
+// 点进来先换回纯文本（含 Markdown 标记），否则 contenteditable 里的 KaTeX DOM 会
+// 让光标、选区和输入都不可控。离开时再按最新文本重新渲染。
+function enterTextEdit(textEl, owner) {
+  if (!textEl || !textEl.dataset.rich || !owner) return false;
+  textEl.textContent = owner.block.text;
+  textEl.classList.remove('is-rich');
+  delete textEl.dataset.rich;
+  return true;
+}
+
+function renderTextState(textEl, owner) {
+  if (!textEl || !owner) return;
+  const text = owner.block.text == null ? '' : owner.block.text;
+  if (hasRichText(text)) {
+    textEl.innerHTML = renderRichText(text);
+    textEl.dataset.rich = '1';
+    textEl.classList.add('is-rich');
+  } else {
+    textEl.textContent = text;
+    delete textEl.dataset.rich;
+    textEl.classList.remove('is-rich');
+  }
+}
+
+function onRichPointerDown(event) {
+  const textEl = event.target.closest ? event.target.closest('.doc-text') : null;
+  if (!textEl || !textEl.dataset.rich) return;
+  const owner = ownerOf(textEl.closest('.doc-row')?.dataset.nid);
+  if (!owner) return;
+  event.preventDefault();
+  enterTextEdit(textEl, owner);
+  textEl.focus({ preventScroll: true });
+  placeCaretFromPoint(textEl, event.clientX, event.clientY);
+}
+
+function onRichFocusOut(event) {
+  const textEl = event.target.closest ? event.target.closest('.doc-text') : null;
+  if (!textEl || textEl.dataset.rich || !textEl.isConnected) return;
+  const owner = ownerOf(textEl.closest('.doc-row')?.dataset.nid);
+  if (!owner) return;
+  owner.block.text = currentText(textEl).slice(0, NOTE_LIMIT);
+  renderTextState(textEl, owner);
+}
+
 function focusBlock(id, position = 'end') {
   const row = el.docBody.querySelector(`.doc-row[data-nid="${cssEscape(id)}"]`);
   const text = row?.querySelector('.doc-text');
   if (!text) return;
+  const owner = ownerOf(id);
+  enterTextEdit(text, owner);
   text.focus({ preventScroll: false });
   const sel = window.getSelection();
   const range = document.createRange();
@@ -689,6 +737,8 @@ export function bindGlobalDoc() {
     },
     true
   );
+  el.docBody.addEventListener('pointerdown', onRichPointerDown, true);
+  el.docBody.addEventListener('focusout', onRichFocusOut);
   el.docBody.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove, { passive: false });
   window.addEventListener('pointerup', onPointerUp);

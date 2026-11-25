@@ -18,6 +18,7 @@ import { el, esc, closest, setDockVisible } from '../lib/dom.js';
 import { ui, view } from '../state.js';
 import { data, index, scheduleSave } from '../store.js';
 import { setBlockCollapsed } from './fold-prefs.js';
+import { hasRichText, placeCaretFromPoint, renderRichText } from '../math/rich-text.js';
 import { center3DScene } from '../camera.js';
 import { onPanelGeometryChanged } from '../navigation.js';
 import { fitFocus, rebuildFocus } from '../focus.js';
@@ -271,6 +272,8 @@ function renderNoteBlocks(blocks, depth) {
       const hasChildren = !!(block.children && block.children.length);
       const collapsed = hasChildren && !!block.collapsed;
       const childCount = collapsed ? countNote(block.children) : 0;
+      const rich = hasRichText(block.text);
+      const textHtml = rich ? renderRichText(block.text) : esc(block.text);
       return `<div class="note-node${collapsed ? ' collapsed' : ''}" data-nid="${esc(block.id)}">
         <div class="note-line">
           ${
@@ -278,7 +281,7 @@ function renderNoteBlocks(blocks, depth) {
               ? `<button class="note-toggle" type="button" data-act="note-toggle" data-nid="${esc(block.id)}" aria-label="${collapsed ? '展开' : '折叠'}">${collapsed ? '▸' : '▾'}</button>`
               : '<span class="note-toggle leaf" aria-hidden="true"></span>'
           }
-          <div class="note-text${block.text ? '' : ' is-empty'}" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="false" data-nid="${esc(block.id)}" data-placeholder="${depth === 0 ? '开始记录…' : '新条目…'}">${esc(block.text)}</div>
+          <div class="note-text${block.text ? '' : ' is-empty'}${rich ? ' is-rich' : ''}" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="false" data-nid="${esc(block.id)}" data-placeholder="${depth === 0 ? '开始记录…' : '新条目…'}"${rich ? ' data-rich="1"' : ''}>${textHtml}</div>
           ${collapsed ? `<span class="note-count" title="${childCount} 条子笔记">${childCount}</span>` : ''}
         </div>
         ${hasChildren ? `<div class="note-children">${renderNoteBlocks(block.children, depth + 1)}</div>` : ''}
@@ -565,7 +568,61 @@ function caretOffset(textEl) {
   return pre.toString().length;
 }
 
+// 渲染态（$公式$ / `代码`）点进来先换回纯文本源码，离开时再重新渲染。
+// 和长卷那边同一套规则：KaTeX 的 DOM 不能直接留在 contenteditable 里编辑。
+function prepareNoteTextEl(textEl) {
+  if (!textEl || !textEl.dataset.rich) return textEl;
+  const n = panelNode();
+  const entry = n ? findNoteEntry(n.note, textEl.dataset.nid) : null;
+  if (!entry) return textEl;
+  textEl.textContent = entry.block.text;
+  delete textEl.dataset.rich;
+  textEl.classList.remove('is-rich');
+  return textEl;
+}
+
+function renderNoteTextState(textEl, text) {
+  if (!textEl) return;
+  if (hasRichText(text)) {
+    textEl.innerHTML = renderRichText(text);
+    textEl.dataset.rich = '1';
+    textEl.classList.add('is-rich');
+  } else {
+    textEl.textContent = text;
+    delete textEl.dataset.rich;
+    textEl.classList.remove('is-rich');
+  }
+  textEl.classList.toggle('is-empty', !text);
+}
+
+function onNoteRichPointerDown(e) {
+  const textEl = closest(e.target, '.note-text');
+  if (!textEl || !textEl.dataset.rich) return;
+  const n = panelNode();
+  const entry = n ? findNoteEntry(n.note, textEl.dataset.nid) : null;
+  if (!entry) return;
+  e.preventDefault();
+  textEl.textContent = entry.block.text;
+  delete textEl.dataset.rich;
+  textEl.classList.remove('is-rich');
+  textEl.focus({ preventScroll: true });
+  placeCaretFromPoint(textEl, e.clientX, e.clientY);
+}
+
+function onNoteRichFocusOut(e) {
+  const textEl = closest(e.target, '.note-text');
+  if (!textEl || textEl.dataset.rich || !textEl.isConnected) return;
+  const n = panelNode();
+  if (!n) return;
+  const entry = findNoteEntry(n.note, textEl.dataset.nid);
+  if (!entry) return;
+  const text = textEl.textContent.replace(/\u00a0/g, ' ').replace(/\r?\n/g, ' ').slice(0, 2000);
+  entry.block.text = text;
+  renderNoteTextState(textEl, text);
+}
+
 function setCaret(textEl, offset) {
+  prepareNoteTextEl(textEl);
   textEl.focus();
   const sel = window.getSelection();
   if (!sel) return;
@@ -595,6 +652,7 @@ function setCaret(textEl, offset) {
 function focusNoteBlock(id, position) {
   const textEl = noteTextEl(id);
   if (!textEl) return;
+  prepareNoteTextEl(textEl);
   const len = textEl.textContent.length;
   const at =
     typeof position === 'number'
@@ -774,6 +832,8 @@ function onNotePaste(e) {
 
 /** 绑定面板内部所有事件（笔记输入、页签、按钮）。 */
 export function bindPanel() {
+  el.panelBody.addEventListener('pointerdown', onNoteRichPointerDown, true);
+  el.panelBody.addEventListener('focusout', onNoteRichFocusOut);
   el.panelBody.addEventListener('input', onNoteInput);
   el.panelBody.addEventListener('keydown', onNoteKeydown);
   el.panelBody.addEventListener('paste', onNotePaste);

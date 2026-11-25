@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@starmap/core": "*",
+    "katex": "^0.19.1",
     "pdfjs-dist": "^4.10.38",
     "pixi.js": "^8.22.0"
   },
