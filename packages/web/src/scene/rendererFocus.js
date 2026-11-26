@@ -228,45 +228,38 @@ function drawEdges(ctx, t, graph) {
     if (externalEdge && !active) continue;
 
     const petal = e.pa.ring === 'petal' || e.pb.ring === 'petal';
-    let alpha;
-    if (externalEdge) {
-      alpha = active ? 0.56 : 0.12;
-    } else if (petal) {
-      const node = e.pa.ring === 'petal' ? e.pa : e.pb;
-      alpha = (active ? 0.4 : 0.12) * clamp(node.appear || 0, 0, 1);
-    } else if (graph.level === 1) {
-      // 中心 → 章节：选中那一章更亮，其余保持一根能看出结构的细线。
-      const chapter = e.pb.ring === 'ring' ? e.pb : e.pa.ring === 'ring' ? e.pa : null;
-      const sel = chapter && chapter.id === graph.openId;
-      alpha = sel ? 0.34 : 0.14;
-    } else {
-      alpha = active ? 0.55 : 0.26;
-    }
-    if (alpha <= 0.004) continue;
-    // 选中中心课程时点亮章节主干，但不压暗其他东西；选中其他节点时相关亮、无关暗。
-    const lit = ui.selection && active;
-    if (lit) alpha = Math.max(alpha, 0.9);
-    else if (ui.selection && ui.selection !== graph.center.id) alpha *= 0.3;
-    const edgeDepth = Math.max(projectFocusNode(e.pa).depth, projectFocusNode(e.pb).depth);
-    alpha *= 0.45 + edgeDepth * 0.55;
+    const petalNode = e.pa.ring === 'petal' ? e.pa : e.pb.ring === 'petal' ? e.pb : null;
+    const appear = petalNode ? clamp(petalNode.appear || 0, 0, 1) : 1;
+    if (appear < 0.02) continue;
+    // 和星海同一套参数：基础亮度由两端深度与边种类决定；
+    // 选中节点后，连到它的线统一 0.58，其余乘 0.2。
+    const front = Math.max(projectFocusNode(e.pa).depth, projectFocusNode(e.pb).depth);
+    let alpha = (0.2 + front * 0.14) * (0.7 + front * 0.3);
+    if (e.kind === 'hierarchy') alpha *= 0.58;
+    if (petal) alpha *= 0.72;
+    if (e.kind === 'topic') alpha *= 1.18;
+    if (ui.selection) alpha = active ? 0.58 : alpha * 0.2;
     if (ui.searchTerm) alpha *= 0.3;
-    alpha *= scaledAppearance().edgeBrightness;
+    alpha = clamp(alpha * scaledAppearance().edgeBrightness, 0, 0.66) * appear;
+    if (alpha <= 0.004) continue;
     const goldEdge = edgeIsMastered(e.pa.entity, e.pb.entity);
     const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
     const rgb = petal ? PETAL_RGB : edgeRgb;
     const dashed = e.pa.kind === 'external' || e.pb.kind === 'external';
-    if (!petal) {
-      ctx.strokeStyle = rgba(rgb, clamp(alpha * (lit ? 0.32 : 0.24), 0, 0.36));
-      ctx.lineWidth = lit ? 10 : active ? 8 : 6;
-      ctx.setLineDash(dashed ? [9, 7] : []);
-      ctx.beginPath();
-      ctx.moveTo(pa.x, pa.y);
-      ctx.lineTo(pb.x, pb.y);
-      ctx.stroke();
-    }
+    const glowWidth = active ? 8 : 5.2;
+    const glowAlpha = Math.min(1, goldEdge ? Math.min(0.3, alpha * 0.24) : alpha * 0.16);
+    const mainWidth = active ? 1.45 : 0.95;
+    const mainAlpha = Math.min(1, goldEdge ? Math.min(0.8, alpha * 1.08) : alpha);
+    ctx.strokeStyle = rgba(rgb, glowAlpha);
+    ctx.lineWidth = glowWidth;
+    ctx.setLineDash(dashed ? [9, 7] : []);
+    ctx.beginPath();
+    ctx.moveTo(pa.x, pa.y);
+    ctx.lineTo(pb.x, pb.y);
+    ctx.stroke();
 
-    ctx.strokeStyle = rgba(rgb, clamp(alpha * 1.05, 0, 0.95));
-    ctx.lineWidth = lit ? 1.9 : active ? 1.5 : 0.95;
+    ctx.strokeStyle = rgba(rgb, mainAlpha);
+    ctx.lineWidth = mainWidth;
     ctx.setLineDash(dashed ? [9, 7] : e.kind === 'topic' ? [5, 4] : []);
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);
@@ -282,27 +275,60 @@ function drawEdges(ctx, t, graph) {
   }
   ctx.restore();
 
-  // 关系标签：只画悬停边，或选中了非中心节点时才显示，避免默认铺满画面。
-  const labelEdge = hoverEdge ||
-    (ui.selection && ui.selection !== graph.center.id
-      ? graph.edges.find((e) => e.a === ui.selection || e.b === ui.selection)
-      : null);
-  if (labelEdge && labelEdge.label) {
-    const pa = screenPos(labelEdge.pa);
-    const pb = screenPos(labelEdge.pb);
-    const s = 0.72;
-    const mx = pa.x + (pb.x - pa.x) * s;
-    const my = pa.y + (pb.y - pa.y) * s - 8;
+  // 关系标签和星海一致：选中 / 悬停的边把关系名画在线段中点，沿线段方向旋转。
+  const labels = [];
+  for (const e of graph.edges) {
+    if (!e.label) continue;
+    const active =
+      (ui.selection && (e.a === ui.selection || e.b === ui.selection)) ||
+      (hoverEdge && hoverEdge.a === e.a && hoverEdge.b === e.b) ||
+      (ui.hover && (ui.hover.id === e.a || ui.hover.id === e.b));
+    if (!active) continue;
+    if (e.pa.ring === 'petal' || e.pb.ring === 'petal') continue;
+    labels.push(e);
+  }
+  if (labels.length) {
     ctx.save();
-    ctx.font = `400 11px ${FONT}`;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.font = `400 10.5px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const w = ctx.measureText(labelEdge.label).width + 14;
-    ctx.fillStyle = 'rgba(3,8,18,.72)';
-    roundRect(ctx, mx - w / 2, my - 9, w, 18, 9);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(226,240,255,.86)';
-    ctx.fillText(labelEdge.label, mx, my + 0.5);
+    for (const e of labels) {
+      const ext = e.pa.kind === 'external' ? e.pa : e.pb.kind === 'external' ? e.pb : null;
+      if (ext) {
+        // 外环节点名字在上、关系名在下：关系名先占住第一行。
+        const p = screenPos(ext);
+        if (!onScreen(p, 60)) continue;
+        const angle = ext.angle ?? 0;
+        const cosA = Math.cos(angle);
+        const side = cosA >= 0 ? 1 : -1;
+        const rad = radiusOf(ext);
+        ctx.textAlign = side > 0 ? 'left' : 'right';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(3,8,18,.7)';
+        ctx.strokeText(e.label, p.x + cosA * (rad + 10), p.y + Math.sin(angle) * (rad + 10));
+        ctx.fillStyle = 'rgba(159,182,214,.62)';
+        ctx.fillText(e.label, p.x + cosA * (rad + 10), p.y + Math.sin(angle) * (rad + 10));
+        continue;
+      }
+      const pa = screenPos(e.pa);
+      const pb = screenPos(e.pb);
+      if (!onScreen(pa) && !onScreen(pb)) continue;
+      const mx = (pa.x + pb.x) / 2;
+      const my = (pa.y + pb.y) / 2 - 7;
+      let angle = Math.atan2(pb.y - pa.y, pb.x - pa.x);
+      if (angle > Math.PI / 2) angle -= Math.PI;
+      if (angle < -Math.PI / 2) angle += Math.PI;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(angle);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(3,8,18,.7)';
+      ctx.strokeText(e.label, 0, 0);
+      ctx.fillStyle = 'rgba(206,226,255,.78)';
+      ctx.fillText(e.label, 0, 0);
+      ctx.restore();
+    }
     ctx.restore();
   }
 }
@@ -464,7 +490,7 @@ function drawLabels(ctx, t, graph, ordered) {
       }
     } else if (external) {
       x = p.x + cosA * (rad + 10);
-      y = p.y + Math.sin(angle) * (rad + 10);
+      y = p.y + Math.sin(angle) * (rad + 10) + 13;
     } else {
       x = side >= 0 ? p.x + rad + 9 : p.x - rad - 9;
       y = p.y;

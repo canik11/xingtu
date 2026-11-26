@@ -607,54 +607,49 @@ class WebGLScene {
         (ui.hoverEdge && ui.hoverEdge.a === e.a && ui.hoverEdge.b === e.b) ||
         (ui.hover && (ui.hover.id === e.a || ui.hover.id === e.b));
       if (externalEdge && !active) continue;
-      let alpha;
-      if (petalNode) alpha = (active ? 0.4 : 0.12) * appear;
-      else if (graph.level === 1) {
-        // 中心 → 章节：展开的那一章更亮，其余保持一根能看出结构的细线。
-        const chapter = e.pb.ring === 'ring' ? e.pb : e.pa.ring === 'ring' ? e.pa : null;
-        alpha = chapter && chapter.id === graph.openId ? 0.34 : 0.14;
-      } else {
-        alpha = active ? 0.55 : 0.26;
-      }
+      // 和星海用同一套参数：基础亮度由两端深度与边种类决定；
+      // 选中节点后，连到它的线统一提到 0.58，其余乘 0.2。
+      const front = Math.max(depths.get(e.pa.id) || 0, depths.get(e.pb.id) || 0);
+      let alpha = (0.2 + front * 0.14) * (0.7 + front * 0.3);
+      if (e.kind === 'hierarchy') alpha *= 0.58;
+      if (petalNode) alpha *= 0.72;
+      if (e.kind === 'topic') alpha *= 1.18;
+      if (ui.selection) alpha = active ? 0.58 : alpha * 0.2;
+      alpha = clamp(alpha * style.edgeBrightness, 0, 0.66) * appear;
       if (alpha <= 0.004) continue;
-      // 选中某个节点时，和它相连的线变粗变白；选中中心课程时只点亮章节主干，
-      // 不压暗任何东西（知识点仍按章节展开规则显示）。
-      const lit = ui.selection && active;
-      if (lit) alpha = Math.max(alpha, 0.9);
-      else if (ui.selection && ui.selection !== graph.center.id) alpha *= 0.3;
-      const edgeDepth = Math.max(depths.get(e.pa.id) || 0, depths.get(e.pb.id) || 0);
-      alpha *= 0.45 + edgeDepth * 0.55;
-      alpha = clamp(alpha * style.edgeBrightness, 0, 0.95);
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
       const color = petalNode ? 0xc69eff : rgbHex(edgeRgb);
-      const glowWidth = petalNode ? 0 : lit ? 10 : 6;
-      const glowAlpha = lit ? Math.min(0.32, 0.18 + alpha * 0.16) : Math.min(0.22, alpha * 0.2);
-      const mainWidth = lit ? 1.9 : 0.95;
-      const mainAlpha = Math.min(0.95, alpha * (gold ? 1.08 : 1));
+      const glowWidth = petalNode ? 6 : active ? 8 : 5.2;
+      const mainWidth = active ? 1.45 : 0.95;
+      const glowAlpha = Math.min(1, gold ? Math.min(0.3, alpha * 0.24) : alpha * 0.16);
+      const mainAlpha = Math.min(1, gold ? Math.min(0.8, alpha * 1.08) : alpha);
       if (externalEdge) {
-        if (glowWidth > 0) {
-          strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
-        }
+        strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
         strokeDashed(this.edgeMain, pa.x, pa.y, pb.x, pb.y, mainWidth, color, mainAlpha);
       } else {
-        if (glowWidth > 0) {
-          this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
-            width: glowWidth,
-            color,
-            alpha: glowAlpha
-          });
-        }
+        this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
+          width: glowWidth,
+          color,
+          alpha: glowAlpha
+        });
         this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
           width: mainWidth,
           color,
           alpha: mainAlpha
         });
       }
-      if (!petalNode) pulseInfos.push({ pa, pb, color, alpha, gold });
-      // 关系名默认不铺满画面：只有悬停，或选中的不是中心节点时才显示。
-      const wantsLabel = ui.hoverEdge || (ui.selection && ui.selection !== graph.center.id);
-      if (active && wantsLabel && e.label) edgeLabels.push({ e, pa, pb });
+      if (active && !petalNode) pulseInfos.push({ pa, pb, color, alpha, gold });
+      // 关系名和星海一样只在选中/悬停时出现，不铺满画面。
+      if (active && e.label && !petalNode) {
+        edgeLabels.push({
+          e,
+          pa,
+          pb,
+          external: externalEdge,
+          node: e.pa.ring === 'outer' ? e.pa : e.pb.ring === 'outer' ? e.pb : null
+        });
+      }
     }
 
     this.drawEdgePulses(pulseInfos, t);
@@ -687,26 +682,49 @@ class WebGLScene {
       this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);
       if (n.id === ui.selection) this.drawRings(p.x, p.y, rad, rgb, true, t, compact);
     }
-    // 关系标签最后画，避免被节点光晕盖住：放在靠近外环节点的一侧，别压住内环与知识环的字。
+    // 关系标签和星海一致：沿线方向旋转、0.78 透明度。局部图外环很小，标签直接压在
+    // 外环节点名字的位置上，节点名会被 placed 推到下一行，读起来是「课程名 / 关系」两行。
     for (const item of edgeLabels) {
-      const s = 0.72;
-      const mx = item.pa.x + (item.pb.x - item.pa.x) * s;
-      let my = item.pa.y + (item.pb.y - item.pa.y) * s - 8;
-      const label = this.getLabel(`e:${item.e.a}:${item.e.b}`, item.e.label, 11, '400', 0xcfe2ff, 0.5);
-      label.anchor.set(0.5, 0.5);
-      const w = label.width;
-      let guard = 0;
-      while (
-        guard++ < 4 &&
-        placed.some(
-          (r) => mx - w / 2 < r.x + r.w + 4 && mx + w / 2 > r.x - 4 && my - 6 < r.y + r.h + 3 && my + 6 > r.y - 3
-        )
-      ) {
-        my -= 13;
+      if (item.external && item.node) {
+        const p = positions.get(item.node.id);
+        if (!p) continue;
+        const angle = item.node.angle ?? 0;
+        const side = Math.cos(angle) >= 0 ? 1 : -1;
+        const anchorX = side > 0 ? 0 : 1;
+        const label = this.getLabel(`e:${item.e.a}:${item.e.b}`, item.e.label, 9.4, '400', 0x9fb6d6, 0);
+        label.anchor.set(anchorX, 0.5);
+        const x = p.x + Math.cos(angle) * 14;
+        let y = p.y + Math.sin(angle) * 14;
+        const w = label.width;
+        const box = () => ({
+          x0: x - (anchorX > 0.5 ? w : anchorX < 0.5 ? 0 : w / 2),
+          x1: x + (anchorX > 0.5 ? 0 : anchorX < 0.5 ? w : w / 2),
+          y0: y - 5,
+          y1: y + 5
+        });
+        // 外环节点名字先占了位置：关系名往下让开，读起来是「课程名 / 关系」两行。
+        let guard = 0;
+        while (guard++ < 5 && placed.some((r) => {
+          const b = box();
+          return b.x0 < r.x1 + 4 && b.x1 > r.x0 - 4 && b.y0 < r.y1 + 3 && b.y1 > r.y0 - 3;
+        })) {
+          y += 12;
+        }
+        label.position.set(x, y);
+        label.alpha = 0.62;
+        placed.push(box());
+        continue;
       }
-      label.position.set(mx, my);
+      const mx = (item.pa.x + item.pb.x) / 2;
+      const my = (item.pa.y + item.pb.y) / 2;
+      let angle = Math.atan2(item.pb.y - item.pa.y, item.pb.x - item.pa.x);
+      if (angle > Math.PI / 2) angle -= Math.PI;
+      if (angle < -Math.PI / 2) angle += Math.PI;
+      const label = this.getLabel(`e:${item.e.a}:${item.e.b}`, item.e.label, 10.5, '400', 0xcee2ff, 0.5);
+      label.anchor.set(0.5, 0.5);
+      label.position.set(mx, my - 7);
+      label.rotation = angle;
       label.alpha = 0.78;
-      placed.push({ x: mx - w / 2, y: my - 6, w, h: 12 });
     }
     if (!ui.selection) this.drawRings(0, 0, 0, [255, 255, 255], false, t);
     this.clearUnused();
