@@ -5,7 +5,7 @@ import { cam, ui, view } from '../state.js';
 import { MAX_SCALE, worldToScreen } from '../camera.js';
 import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet } from '../hierarchy.js';
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
-import { getFocus, projectFocusNode } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_TILT, PETAL_TILT, OUTER_TILT } from '../focus.js';
 import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
@@ -703,30 +703,29 @@ class WebGLScene {
   drawLocalStructures(graph, age) {
     const g = this.localStruct();
     g.clear();
-    const proj = (radius, angle) => {
-      const p = projectFocusNode({ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, z: 0 });
-      return worldToScreen(p.x, p.y);
-    };
-    const strokeArc = (radius, a0, a1, steps, color, alpha, width = 1) => {
-      const p0 = proj(radius, a0);
+    const proj = (radius, angle, tilt) => focusOrbitScreen(radius, angle, tilt);
+    const strokeArc = (radius, a0, a1, steps, color, alpha, width = 1, tilt = RING_TILT) => {
+      const p0 = proj(radius, a0, tilt);
       g.moveTo(p0.x, p0.y);
       for (let i = 1; i <= steps; i++) {
-        const p = proj(radius, a0 + ((a1 - a0) * i) / steps);
+        const p = proj(radius, a0 + ((a1 - a0) * i) / steps, tilt);
         g.lineTo(p.x, p.y);
       }
       g.stroke({ width, color, alpha });
     };
 
     // 内环：整圈极淡的轨道线，让人一眼看到「所有章节都在这条环上」。
-    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.06 * age);
+    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.06 * age, 1, RING_TILT);
     // 外环：只有真的存在跨条目关系时才出现。
-    if (graph.outerCount) strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.035 * age);
+    if (graph.outerCount) {
+      strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.035 * age, 1, OUTER_TILT);
+    }
 
     // 内环刻度：每个下级节点所在角度画一小段径向刻线。
     for (const n of graph.ringNodes || []) {
       const a = n.angle ?? 0;
-      const p1 = proj(graph.ringRadius - 7, a);
-      const p2 = proj(graph.ringRadius + 7, a);
+      const p1 = proj(graph.ringRadius - 7, a, RING_TILT);
+      const p2 = proj(graph.ringRadius + 7, a, RING_TILT);
       g.moveTo(p1.x, p1.y).lineTo(p2.x, p2.y).stroke({
         width: 1.1,
         color: n.kind === 'chapter' ? 0xc69eff : 0x80b2f4,
@@ -740,18 +739,18 @@ class WebGLScene {
       const petals = graph.nodes.filter((n) => n.ring === 'petal' && n.chapterId === open.id);
       const grown = petals.reduce((m, n) => Math.max(m, n.appear || 0), 0);
       if (grown > 0.02) {
-        const ringR = graph.ringRadius + 100;
+        const ringR = PETAL_RING_R;
         const scored = petals.filter((n) => typeof n.angle === 'number');
         if (scored.length) {
           const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
           const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
-          strokeArc(ringR, a0, a1, Math.max(8, Math.ceil((scored.length + 2) * 9)), 0xc69eff, 0.11 * grown * age);
+          strokeArc(ringR, a0, a1, Math.max(8, Math.ceil((scored.length + 2) * 9)), 0xc69eff, 0.15 * grown * age, 1, PETAL_TILT);
         }
         for (const n of petals) {
           const a = n.angle;
           if (typeof a !== 'number') continue;
-          const p0 = proj(ringR - 5, a);
-          const p1 = proj(ringR + 5, a);
+          const p0 = proj(ringR - 5, a, PETAL_TILT);
+          const p1 = proj(ringR + 5, a, PETAL_TILT);
           g.moveTo(p0.x, p0.y).lineTo(p1.x, p1.y).stroke({
             width: 1,
             color: 0xc69eff,

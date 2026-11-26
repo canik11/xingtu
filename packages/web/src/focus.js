@@ -5,6 +5,7 @@
 import { cam, ui } from './state.js';
 import { data } from './store.js';
 import { worldToScreen, fitFocusView } from './camera.js';
+import { hashStr } from '@starmap/core';
 import {
   getOutline,
   getEntity,
@@ -15,12 +16,35 @@ import {
 import { projectPoint } from './hierarchy.js';
 
 const TAU = Math.PI * 2;
-// 透视相机深度：只做轻微倾斜，让同心圆有纵深感，不改变布局本身。
-const DEPTH_R = 780;
+// 透视相机深度：拉近一点，让轨道前后两端的近大远小更明显。
+const DEPTH_R = 720;
 // 内环：章节 / 知识点 / 同章兄弟。
 export const RING_R = 232;
 // 知识环：选中章节的知识点沿内环外侧的一整圈铺开（放得下十几二十个，也不会互相压）。
-const PETAL_RING_R = RING_R + 100;
+export const PETAL_RING_R = RING_R + 100;
+// 三层轨道分别落在不同的空间平面上：内环微微后仰、知识环反向倾斜、外环立得最直。
+// 拖动旋转时三者会互相穿插，局部图才有真正的纵深，而不是一张平面上的几个圆。
+export const RING_TILT = 0.6;
+export const PETAL_TILT = 0.22;
+export const OUTER_TILT = 1.02;
+
+/** 斜轨道面上的世界坐标：半径 radius、角度 angle，轨道面绕 X 轴倾斜 tilt。 */
+export function orbitPoint(radius, angle, tilt) {
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  return {
+    x: cosA * radius,
+    y: sinA * radius * Math.cos(tilt),
+    z: sinA * radius * Math.sin(tilt)
+  };
+}
+
+/** 轨道上的点投影到屏幕；结构线（环、刻度、弧）两套渲染共用。 */
+export function focusOrbitScreen(radius, angle, tilt) {
+  const p = orbitPoint(radius, angle, tilt);
+  const q = projectPoint(p, ui.focusRot, DEPTH_R);
+  return worldToScreen(q.x, q.y);
+}
 
 /** 第 slot 个知识点在知识环上的角度：以父章节方向为起点，整圈均匀铺开。 */
 function knowledgeAngle(parentAngle, slot, count) {
@@ -94,13 +118,15 @@ function slotAngle(i, count, phase = 0) {
   return -Math.PI / 2 + (i + phase) * (TAU / Math.max(1, count));
 }
 
-function placeOnRing(node, angle, radius) {
+function placeOnRing(node, angle, radius, tilt = RING_TILT) {
   node.angle = angle;
   node.radius = radius;
+  node.tilt = tilt;
   if (node.detached) return;
-  node.x = Math.cos(angle) * radius;
-  node.y = Math.sin(angle) * radius;
-  node.z = 0;
+  const p = orbitPoint(radius, angle, tilt);
+  node.x = p.x;
+  node.y = p.y;
+  node.z = p.z;
 }
 
 /** 世界坐标 -> 当前 focusRot 下的投影坐标。 */
@@ -195,18 +221,17 @@ export function updateFocusLayout(graph, dt = 16) {
       const count = Math.max(1, n.petalCount || 1);
       const parent = graph.byId.get(n.chapterId);
       const angle = knowledgeAngle(parent ? parent.angle : 0, n.slot, count);
-      const radius = PETAL_RING_R;
-      const tx = Math.cos(angle) * radius;
-      const ty = Math.sin(angle) * radius;
+      const target = orbitPoint(PETAL_RING_R, angle, PETAL_TILT);
       const ease = easeOutCubic(n.appear);
       const px = parent ? parent.x : 0;
       const py = parent ? parent.y : 0;
+      const pz = parent ? parent.z : 0;
       if (!n.detached) {
-        n.x = px + (tx - px) * ease;
-        n.y = py + (ty - py) * ease;
-        n.z = 0;
+        n.x = px + (target.x - px) * ease;
+        n.y = py + (target.y - py) * ease;
+        n.z = pz + (target.z - pz) * ease;
         n.angle = angle;
-        n.radius = radius * ease + RING_R * (1 - ease);
+        n.radius = PETAL_RING_R * ease + RING_R * (1 - ease);
       }
     } else if (n.ring === 'ring') {
       n.show = true;
@@ -313,7 +338,7 @@ export function buildFocus(focusId) {
     if (entity.level === 1) {
       node.pointCount = pointsOf(item.id).length;
     }
-    placeOnRing(node, node.angle, RING_R);
+    placeOnRing(node, node.angle, RING_R, RING_TILT);
     addEdge(edges, edgeMap, center, node, '', 'hierarchy');
     ringNodes.push(node);
   });
@@ -409,7 +434,13 @@ export function buildFocus(focusId) {
     const angle = slotAngle(i, Math.max(1, outerNodes.length), 0.5);
     node.angle = angle;
     node.radius = OUTER_R;
-    placeOnRing(node, angle, OUTER_R);
+    placeOnRing(node, angle, OUTER_R, OUTER_TILT);
+    // 外环不再是一条死圆：按 id 稳定地上下散开，变成包着内环的一层薄壳。
+    if (!node.detached) {
+      const j = (hashStr(`${node.id}|orbit`) % 1000) / 1000 - 0.5;
+      node.z += j * 84;
+      node.y += j * 28;
+    }
   });
 
   const openNode = entity.level === 1 && ringNodes.length ? ringNodes[0] : null;
@@ -524,8 +555,7 @@ function layoutTargets(graph) {
       const parent = graph.byId.get(n.chapterId);
       const count = Math.max(1, n.petalCount || 1);
       const angle = knowledgeAngle(parent ? parent.angle : 0, n.slot, count);
-      const r = PETAL_RING_R;
-      out.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r, z: 0 });
+      out.push(orbitPoint(PETAL_RING_R, angle, PETAL_TILT));
     } else {
       out.push({ x: n.x, y: n.y, z: n.z });
     }

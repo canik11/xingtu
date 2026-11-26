@@ -504,7 +504,8 @@ export function rotateScene(dx, dy) {
 /** 拖动旋转局部关系图。 */
 export function rotateFocus(dx, dy) {
   ui.focusRot.y -= dx * 0.0042;
-  ui.focusRot.x = clamp(ui.focusRot.x - dy * 0.0036, -1.25, 1.25);
+  // 俯仰限制得比星海更窄：轨道面侧过来后节点会挤成一条线，再转就不好读了。
+  ui.focusRot.x = clamp(ui.focusRot.x - dy * 0.0036, -0.82, 0.18);
 }
 
 /**

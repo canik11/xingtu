@@ -60,7 +60,7 @@ export const ui = {
   /* 3D 视角旋转（弧度）与拖拽态。 */
   sphereRot: { x: -0.18, y: 0.35 },
   innerRot: { x: -0.12, y: 0.3 },
-  focusRot: { x: -0.14, y: 0.3 },
+  focusRot: { x: -0.3, y: 0.42 },
   sphereOffsets: new Map(),
   orbitDrag: null,
 
