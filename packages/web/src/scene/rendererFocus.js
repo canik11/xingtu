@@ -50,17 +50,24 @@ function sideOf(n) {
 function dimOf(n) {
   const depthFade = 0.42 + depthOf(n) * 0.58;
   if (!ui.selection) return depthFade;
-  if (ui.selection === n.id) return Math.min(1, depthFade * 1.25);
+  if (ui.selection === n.id) return Math.min(1, depthFade * 1.3);
   const graph = getFocus();
   if (!graph) return depthFade;
-  // 选中中心课程时不压暗任何节点：整张局部图都是这门课的内容。
-  if (ui.selection === graph.center.id) return depthFade;
+  // 选中中心课程时只把章节主干略微提亮，不压暗其他节点。
+  if (ui.selection === graph.center.id) {
+    for (const e of graph.edges) {
+      if ((e.a === ui.selection && e.b === n.id) || (e.b === ui.selection && e.a === n.id)) {
+        return Math.min(1, depthFade * 1.15);
+      }
+    }
+    return depthFade;
+  }
   for (const e of graph.edges) {
     if ((e.a === ui.selection && e.b === n.id) || (e.b === ui.selection && e.a === n.id)) {
-      return Math.min(1, depthFade * 1.08);
+      return Math.min(1, depthFade * 1.25);
     }
   }
-  return 0.32 * depthFade;
+  return 0.28 * depthFade;
 }
 
 function screenPos(n) {
@@ -236,8 +243,10 @@ function drawEdges(ctx, t, graph) {
       alpha = active ? 0.55 : 0.26;
     }
     if (alpha <= 0.004) continue;
-    // 选中某个节点时，与它无关的连线一起压暗。
-    if (ui.selection && ui.selection !== graph.center.id && !active) alpha *= 0.45;
+    // 选中中心课程时点亮章节主干，但不压暗其他东西；选中其他节点时相关亮、无关暗。
+    const lit = ui.selection && active;
+    if (lit) alpha = Math.max(alpha, 0.9);
+    else if (ui.selection && ui.selection !== graph.center.id) alpha *= 0.3;
     const edgeDepth = Math.max(projectFocusNode(e.pa).depth, projectFocusNode(e.pb).depth);
     alpha *= 0.45 + edgeDepth * 0.55;
     if (ui.searchTerm) alpha *= 0.3;
@@ -247,8 +256,8 @@ function drawEdges(ctx, t, graph) {
     const rgb = petal ? PETAL_RGB : edgeRgb;
     const dashed = e.pa.kind === 'external' || e.pb.kind === 'external';
     if (!petal) {
-      ctx.strokeStyle = rgba(rgb, clamp(alpha * 0.24, 0, 0.3));
-      ctx.lineWidth = active ? 8 : 6;
+      ctx.strokeStyle = rgba(rgb, clamp(alpha * (lit ? 0.32 : 0.24), 0, 0.36));
+      ctx.lineWidth = lit ? 10 : active ? 8 : 6;
       ctx.setLineDash(dashed ? [9, 7] : []);
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
@@ -256,8 +265,8 @@ function drawEdges(ctx, t, graph) {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = rgba(rgb, clamp(alpha * 1.05, 0, 0.78));
-    ctx.lineWidth = active ? 1.5 : 0.95;
+    ctx.strokeStyle = rgba(rgb, clamp(alpha * 1.05, 0, 0.95));
+    ctx.lineWidth = lit ? 1.9 : active ? 1.5 : 0.95;
     ctx.setLineDash(dashed ? [9, 7] : e.kind === 'topic' ? [5, 4] : []);
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);

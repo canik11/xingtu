@@ -617,18 +617,21 @@ class WebGLScene {
         alpha = active ? 0.55 : 0.26;
       }
       if (alpha <= 0.004) continue;
-      // 选中某个节点时，与它无关的连线一起压暗，让"和它相关的都亮"更明确。
-      if (ui.selection && ui.selection !== graph.center.id && !active) alpha *= 0.45;
+      // 选中某个节点时，和它相连的线变粗变白；选中中心课程时只点亮章节主干，
+      // 不压暗任何东西（知识点仍按章节展开规则显示）。
+      const lit = ui.selection && active;
+      if (lit) alpha = Math.max(alpha, 0.9);
+      else if (ui.selection && ui.selection !== graph.center.id) alpha *= 0.3;
       const edgeDepth = Math.max(depths.get(e.pa.id) || 0, depths.get(e.pb.id) || 0);
       alpha *= 0.45 + edgeDepth * 0.55;
-      alpha = clamp(alpha * style.edgeBrightness, 0, 0.7);
+      alpha = clamp(alpha * style.edgeBrightness, 0, 0.95);
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
       const color = petalNode ? 0xc69eff : rgbHex(edgeRgb);
-      const glowWidth = petalNode ? 0 : active ? 8 : 6;
-      const glowAlpha = Math.min(0.22, alpha * 0.2);
-      const mainWidth = active ? 1.45 : 0.95;
-      const mainAlpha = Math.min(0.78, alpha * (gold ? 1.08 : 1));
+      const glowWidth = petalNode ? 0 : lit ? 10 : 6;
+      const glowAlpha = lit ? Math.min(0.32, 0.18 + alpha * 0.16) : Math.min(0.22, alpha * 0.2);
+      const mainWidth = lit ? 1.9 : 0.95;
+      const mainAlpha = Math.min(0.95, alpha * (gold ? 1.08 : 1));
       if (externalEdge) {
         if (glowWidth > 0) {
           strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
@@ -672,11 +675,12 @@ class WebGLScene {
       const selected = n.id === ui.selection || n.id === hover;
       const external = n.kind === 'external';
       let dim = (0.42 + depth * 0.58) * age * appear;
-      // 选中某节点后：它自己最亮，直接相关的保持原亮度，其余明显压暗。
-      // 选中中心课程时不压暗任何节点——整张局部图都是这门课的内容，本身就是"相关的"。
+      // 选中某节点后：它自己最亮，直接相关的明显提亮，其余压暗。
+      // 选中中心课程时不压暗也不额外提亮任何节点——整张局部图都是这门课的内容。
       if (ui.selection) {
-        if (n.id === ui.selection) dim = Math.min(1, dim * 1.25);
-        else if (ui.selection !== graph.center.id) dim *= adjacency.has(n.id) ? 1.08 : 0.32;
+        if (n.id === ui.selection) dim = Math.min(1, dim * 1.3);
+        else if (ui.selection !== graph.center.id) dim *= adjacency.has(n.id) ? 1.25 : 0.28;
+        else dim *= adjacency.has(n.id) ? 1.15 : 1;
       }
       const rgb = masteryRgb(n.entity);
       this.drawNode(n.id, p.x, p.y, rad, depth, clamp(dim, 0, 1), selected, n.id === hover, rgb, 1, n.kind === 'point', false, t, style.nodeBrightness, compact ? 0.7 : 1, style.nodeStarSize);
