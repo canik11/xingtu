@@ -2,8 +2,8 @@
 // 左侧小圆点可拖动条目；拖到条目之间是移动，拖到条目中间是合并为子级，
 // 拖到某门课程标题/底部投放区是归入该课程。
 import {
+  addCategory,
   appendRootBlock,
-  BUILTIN_CATEGORY_IDS,
   countNote,
   findBlockOwner,
   getOrCreateCategory,
@@ -14,8 +14,9 @@ import {
   nameTaken,
   outdentBlock,
   pasteIntoNote,
-  pruneEmptyCategories,
   removeBlock,
+  removeCategory,
+  renameCategory,
   splitBlock,
   toggleBlock
 } from '@starmap/core';
@@ -30,6 +31,7 @@ import { enterLocal } from '../navigation.js';
 import { isNodeCollapsed, setAllCollapsed, setBlockCollapsed, setNodeCollapsed } from './fold-prefs.js';
 import { hasRichText, placeCaretFromPoint, renderRichText } from '../math/rich-text.js';
 import { refreshCategoryDatalist } from './datalist.js';
+import { askConfirm, isConfirmOpen } from './confirm.js';
 import * as sfx from '../audio/sfx.js';
 
 const NOTE_LIMIT = 2000;
@@ -333,10 +335,14 @@ function openNodePop(nodeId) {
       <span>名称</span>
       <input class="doc-pop-name" type="text" maxlength="60" value="${esc(node.name)}" spellcheck="false">
     </label>
-    <label class="doc-pop-field">
+    <div class="doc-pop-field">
       <span>标签</span>
-      <input class="doc-pop-tag" type="text" maxlength="16" list="catOptions" value="${esc(currentTag)}" placeholder="输入或选择标签，留空＝未分类">
-    </label>
+      <div class="doc-pop-tag-row">
+        <input class="doc-pop-tag" type="text" maxlength="16" list="catOptions" value="${esc(currentTag)}" placeholder="输入或选择标签，留空＝未分类">
+        <button class="doc-pop-tag-manage" type="button" data-pop-tags title="管理标签">管理</button>
+      </div>
+    </div>
+    <div class="doc-pop-tags" hidden></div>
     <div class="doc-pop-actions">
       <button class="doc-pop-cancel" type="button" data-pop-cancel>取消</button>
       <button class="doc-pop-save" type="button" data-pop-save>保存</button>
@@ -344,22 +350,23 @@ function openNodePop(nodeId) {
   el.docLayer.appendChild(pop);
   nodePop = pop;
 
-  const rect = head.getBoundingClientRect();
-  const width = pop.offsetWidth || 288;
-  const height = pop.offsetHeight || 190;
-  const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - width - 12));
-  const below = rect.bottom + 8;
-  const top = below + height <= window.innerHeight - 12 ? below : Math.max(12, rect.top - height - 8);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
+  positionNodePop(pop, head);
 
   const nameInput = pop.querySelector('.doc-pop-name');
   nameInput.focus();
   nameInput.select();
   pop.querySelector('[data-pop-save]').addEventListener('click', () => saveNodePop(nodeId));
   pop.querySelector('[data-pop-cancel]').addEventListener('click', closeNodePop);
+  pop.querySelector('[data-pop-tags]').addEventListener('click', () => toggleTagManager(nodeId, head));
+  pop.addEventListener('click', (event) => onTagManagerClick(event, nodeId, head));
   pop.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
+    if (event.target.closest('.doc-tag-new')) {
+      event.preventDefault();
+      addTagFromInput(nodeId, head);
+      return;
+    }
+    if (event.target.closest('.doc-pop-tags')) return;
     event.preventDefault();
     saveNodePop(nodeId);
   });
@@ -386,13 +393,196 @@ function saveNodePop(nodeId) {
   const categories = data.categories || (data.categories = []);
   node.cat = getOrCreateCategory(categories, tagName || '未分类', [node.x, node.y]).id;
   node.name = name;
-  data.categories = pruneEmptyCategories(categories, data.nodes, BUILTIN_CATEGORY_IDS).categories;
   refreshCategoryDatalist();
   closeNodePop();
   refreshAfterStructure();
   render();
   toast('课程信息已更新 · 按 Ctrl+S 保存');
   setStatus('课程信息已更新');
+}
+
+function positionNodePop(pop, head) {
+  if (!pop || !head) return;
+  const rect = head.getBoundingClientRect();
+  const width = pop.offsetWidth || 288;
+  const height = pop.offsetHeight || 190;
+  const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - width - 12));
+  const below = rect.bottom + 8;
+  const top = below + height <= window.innerHeight - 12 ? below : Math.max(12, rect.top - height - 8);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+function tagUsage(catId) {
+  return (data.nodes || []).filter((n) => n.cat === catId).length;
+}
+
+// 标签管理：列表里可以改名、删除，底部可以新建。改完立即刷新 datalist。
+function renderTagManager(nodeId) {
+  if (!nodePop) return;
+  const box = nodePop.querySelector('.doc-pop-tags');
+  if (!box) return;
+  const node = data.nodes.find((n) => n.id === nodeId);
+  const rows = (data.categories || []).map((c) => {
+    const used = tagUsage(c.id);
+    const isCurrent = !!node && node.cat === c.id;
+    return `
+      <div class="doc-tag-row" data-tag-id="${esc(c.id)}">
+        <button class="doc-tag-name${isCurrent ? ' is-current' : ''}" type="button" data-tag-pick>${esc(c.name)}</button>
+        <span class="doc-tag-used">${used || ''}</span>
+        <button class="doc-tag-edit" type="button" data-tag-rename title="标签改名">改</button>
+        ${c.id === 'misc' ? '' : '<button class="doc-tag-del" type="button" data-tag-del title="删除标签">×</button>'}
+      </div>`;
+  }).join('');
+  box.innerHTML = `
+    <div class="doc-tag-list">${rows || '<div class="doc-tag-empty">还没有标签</div>'}</div>
+    <div class="doc-tag-add">
+      <input class="doc-tag-new" type="text" maxlength="16" placeholder="新标签名，回车添加">
+      <button class="doc-tag-add-btn" type="button" data-tag-add>添加</button>
+    </div>`;
+}
+
+function toggleTagManager(nodeId, head) {
+  if (!nodePop) return;
+  const box = nodePop.querySelector('.doc-pop-tags');
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (!box.hidden) renderTagManager(nodeId);
+  positionNodePop(nodePop, head);
+}
+
+function addTagFromInput(nodeId, head) {
+  if (!nodePop) return;
+  const input = nodePop.querySelector('.doc-tag-new');
+  if (!input) return;
+  const res = addCategory(data.categories || (data.categories = []), input.value);
+  if (!res.ok) {
+    if (res.reason === 'exists') {
+      toast(`标签「${res.category.name}」已存在`);
+      const tagInput = nodePop.querySelector('.doc-pop-tag');
+      if (tagInput) tagInput.value = res.category.name;
+    } else {
+      toast('标签名不能为空');
+      input.focus();
+    }
+    return;
+  }
+  refreshCategoryDatalist();
+  scheduleSave();
+  const tagInput = nodePop.querySelector('.doc-pop-tag');
+  if (tagInput) tagInput.value = res.category.name;
+  renderTagManager(nodeId);
+  positionNodePop(nodePop, head);
+  toast(`已添加标签「${res.category.name}」`);
+  setStatus(`已添加标签「${res.category.name}」`);
+}
+
+function deleteTagFromRow(cat, nodeId, head) {
+  const used = tagUsage(cat.id);
+  const doDelete = () => {
+    const res = removeCategory(data.categories || [], data.nodes, cat.id);
+    if (!res.ok) {
+      toast(res.reason === 'builtin' ? '「未分类」是保底标签，不能删除' : '标签已不存在');
+      return;
+    }
+    data.categories = res.categories;
+    refreshCategoryDatalist();
+    scheduleSave();
+    if (nodePop) {
+      const tagInput = nodePop.querySelector('.doc-pop-tag');
+      if (tagInput && tagInput.value.trim() === cat.name) tagInput.value = '';
+      renderTagManager(nodeId);
+      positionNodePop(nodePop, head);
+    }
+    toast(res.detached ? `已删除标签「${cat.name}」，${res.detached} 门课程改为未分类` : `已删除标签「${cat.name}」`);
+    setStatus('标签已删除');
+  };
+  if (!used) {
+    doDelete();
+    return;
+  }
+  askConfirm({
+    title: '删除标签',
+    message: `「${cat.name}」正被 ${used} 门课程使用，删除后这些课程会变成未分类。`,
+    confirmText: '删除',
+    onConfirm: doDelete
+  });
+}
+
+function beginTagRename(row, cat, nodeId, head) {
+  if (row.querySelector('.doc-tag-rename')) return;
+  const nameBtn = row.querySelector('[data-tag-pick]');
+  if (!nameBtn) return;
+  const input = document.createElement('input');
+  input.className = 'doc-tag-rename';
+  input.type = 'text';
+  input.maxLength = 16;
+  input.value = cat.name;
+  nameBtn.replaceWith(input);
+  input.focus();
+  input.select();
+  let settled = false;
+  const finish = (commit) => {
+    if (settled) return;
+    settled = true;
+    const next = input.value.trim();
+    if (commit && next && next !== cat.name) {
+      const res = renameCategory(data.categories || [], cat.id, next);
+      if (!res.ok) {
+        toast(res.reason === 'exists' ? '已有同名标签' : '标签名不能为空');
+        settled = false;
+        input.focus();
+        input.select();
+        return;
+      }
+      refreshCategoryDatalist();
+      scheduleSave();
+      toast(`标签已改名为「${res.category.name}」`);
+      setStatus('标签已改名');
+    }
+    renderTagManager(nodeId);
+    positionNodePop(nodePop, head);
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      finish(true);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      finish(false);
+    }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+function onTagManagerClick(event, nodeId, head) {
+  if (!nodePop) return;
+  const box = nodePop.querySelector('.doc-pop-tags');
+  if (!box || box.hidden) return;
+  if (event.target.closest('[data-tag-add]')) {
+    addTagFromInput(nodeId, head);
+    return;
+  }
+  const row = event.target.closest('.doc-tag-row');
+  if (!row) return;
+  const cat = (data.categories || []).find((c) => c.id === row.dataset.tagId);
+  if (!cat) return;
+  if (event.target.closest('[data-tag-pick]')) {
+    const tagInput = nodePop.querySelector('.doc-pop-tag');
+    if (tagInput) {
+      tagInput.value = cat.id === 'misc' ? '' : cat.name;
+      tagInput.focus();
+    }
+    renderTagManager(nodeId);
+    return;
+  }
+  if (event.target.closest('[data-tag-rename]')) {
+    beginTagRename(row, cat, nodeId, head);
+    return;
+  }
+  if (event.target.closest('[data-tag-del]')) deleteTagFromRow(cat, nodeId, head);
 }
 
 /* ---------------------- 搜索定位 ---------------------- */
@@ -1027,6 +1217,10 @@ function onKeydownCapture(event) {
   if (!isOpen) return;
   // 编辑小浮层开着时，Esc 只关浮层，不关闭整份长卷。
   if (nodePop) {
+    // 确认框开着时，Esc 交给确认框自己处理。
+    if (isConfirmOpen()) return;
+    // 标签改名输入框里的 Esc 只取消改名。
+    if (event.key === 'Escape' && event.target && event.target.closest && event.target.closest('.doc-tag-rename')) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopImmediatePropagation();

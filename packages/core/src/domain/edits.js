@@ -35,6 +35,60 @@ export function getOrCreateCategory(categories, rawName, anchor) {
 }
 
 /**
+ * 新增一个空标签（分类）。重名时返回已有分类，不改数据。
+ * @param {import('../types.js').Category[]} categories
+ * @param {string} rawName
+ * @returns {{ok:boolean, reason?:'empty'|'exists', category?:import('../types.js').Category}}
+ */
+export function addCategory(categories, rawName) {
+  const name = String(rawName || '').trim().slice(0, LIMITS.categoryName);
+  if (!name) return { ok: false, reason: 'empty' };
+  const found = categories.find((c) => c.name === name);
+  if (found) return { ok: false, reason: 'exists', category: found };
+  const category = { id: uid('cat'), name, anchor: null };
+  categories.push(category);
+  return { ok: true, category };
+}
+
+/**
+ * 给标签改名。重名/空名/找不到都拒绝。
+ * @param {import('../types.js').Category[]} categories
+ * @param {string} categoryId
+ * @param {string} rawName
+ * @returns {{ok:boolean, reason?:'empty'|'exists'|'missing', category?:import('../types.js').Category}}
+ */
+export function renameCategory(categories, categoryId, rawName) {
+  const name = String(rawName || '').trim().slice(0, LIMITS.categoryName);
+  if (!name) return { ok: false, reason: 'empty' };
+  const target = categories.find((c) => c.id === categoryId);
+  if (!target) return { ok: false, reason: 'missing' };
+  if (categories.some((c) => c.id !== categoryId && c.name === name)) return { ok: false, reason: 'exists' };
+  target.name = name;
+  return { ok: true, category: target };
+}
+
+/**
+ * 删除标签：用到它的节点改为「未分类」，并保证未分类分类存在。
+ * @param {import('../types.js').Category[]} categories
+ * @param {import('../types.js').KnowledgeNode[]} nodes
+ * @param {string} categoryId
+ * @returns {{ok:boolean, reason?:'missing'|'builtin', detached:number, categories:import('../types.js').Category[]}}
+ */
+export function removeCategory(categories, nodes, categoryId) {
+  if (categoryId === 'misc') return { ok: false, reason: 'builtin', detached: 0, categories };
+  if (!categories.some((c) => c.id === categoryId)) return { ok: false, reason: 'missing', detached: 0, categories };
+  let detached = 0;
+  for (const node of nodes) {
+    if (node.cat !== categoryId) continue;
+    node.cat = 'misc';
+    detached++;
+  }
+  const next = categories.filter((c) => c.id !== categoryId);
+  if (!next.some((c) => c.id === 'misc')) next.push({ id: 'misc', name: '未分类', anchor: null });
+  return { ok: true, detached, categories: next };
+}
+
+/**
  * 校验关系草稿：去掉空值、自环、重复，并补默认标签。
  * @param {Array<{other:string,label:string}>} draft
  * @param {string} selfId

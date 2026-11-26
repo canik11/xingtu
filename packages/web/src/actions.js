@@ -1,14 +1,12 @@
 // 业务动作：保存编辑、删除、新建课程、导入导出、重布局、复位、外观。
 // 这里是唯一会“写数据”的地方，UI 层只调用这些函数。
 import {
-  BUILTIN_CATEGORY_IDS,
   buildNode,
   ensureAnchors,
   getOrCreateCategory,
   makeNoteBlock,
   nameTaken,
   pickNewNodePosition,
-  pruneEmptyCategories,
   removeNode,
   replaceNodeEdges,
   sanitizeRelations,
@@ -92,7 +90,6 @@ export function saveEdit() {
   const relations = sanitizeRelations(editState.relations, n.id, validIds);
   data.edges = replaceNodeEdges(data.edges, n.id, relations);
 
-  data.categories = pruneEmptyCategories(data.categories, data.nodes, BUILTIN_CATEGORY_IDS).categories;
   reindexAll();
   refreshOutline();
   if (ui.level === 'local') rebuildFocus();
@@ -230,7 +227,6 @@ export function deleteSelected() {
         ui.selection = null;
         ui.innerSelection = null;
         closePanel(true);
-        data.categories = pruneEmptyCategories(data.categories, data.nodes, BUILTIN_CATEGORY_IDS).categories;
         reindexAll();
         refreshOutline();
         if (wasLocal) enterSphere(false);

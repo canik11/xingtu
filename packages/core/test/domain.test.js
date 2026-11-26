@@ -5,6 +5,7 @@ import {
   KnowledgeIndex,
   LocalStorageBackend,
   MemoryBackend,
+  addCategory,
   bestMatch,
   buildNode,
   createDefaultData,
@@ -22,6 +23,8 @@ import {
   pickNewNodePosition,
   pruneEmptyCategories,
   randRange,
+  removeCategory,
+  renameCategory,
   replaceNodeEdges,
   sanitizeRelations,
   searchNodes,
@@ -383,4 +386,34 @@ test('MemoryBackend 可存取往返', async () => {
   const again = await backend.load();
   assert.equal(again.data.nodes.length, 11);
   assert.equal(again.firstRun, false);
+});
+
+test('标签管理：新增、重名拒绝、改名与删除（删除时课程回到未分类）', () => {
+  const categories = [
+    { id: 'misc', name: '未分类', anchor: null },
+    { id: 'hsphys', name: '高中物理', anchor: null },
+    { id: 'math', name: '数学基础', anchor: null }
+  ];
+  const nodes = [
+    { id: 'n1', name: '牛顿定律', cat: 'hsphys' },
+    { id: 'n2', name: '极限', cat: 'math' }
+  ];
+
+  const added = addCategory(categories, '化学');
+  assert.equal(added.ok, true);
+  assert.equal(categories.length, 4);
+  assert.equal(addCategory(categories, '化学').ok, false);
+  assert.equal(addCategory(categories, '  ').reason, 'empty');
+
+  const renamed = renameCategory(categories, added.category.id, '大学化学');
+  assert.equal(renamed.ok, true);
+  assert.equal(renameCategory(categories, 'math', '大学化学').reason, 'exists');
+  assert.equal(renameCategory(categories, 'nope', 'x').reason, 'missing');
+
+  const removed = removeCategory(categories, nodes, 'hsphys');
+  assert.equal(removed.ok, true);
+  assert.equal(removed.detached, 1);
+  assert.equal(nodes[0].cat, 'misc');
+  assert.ok(!removed.categories.some((c) => c.id === 'hsphys'));
+  assert.equal(removeCategory(categories, nodes, 'misc').reason, 'builtin');
 });
