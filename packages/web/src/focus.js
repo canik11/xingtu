@@ -13,20 +13,18 @@ import {
 import { projectPoint } from './hierarchy.js';
 import { TAU } from '@starmap/core';
 
-// 课程层：3D 花瓣。每章一片花瓣，知识点沿花瓣从内向外排开。
-const PETAL_BASE = 95; // 花瓣起点半径（中心留空，避免花瓣在圆心挤成一团）
-const PETAL_LEN = 260; // 花瓣长度
-const PETAL_TILT = 95; // 花瓣外端上翘高度
-const PETAL_OPEN = 0.38; // 花瓣张开角（单侧，弧度）
-const PETAL_T = 0.52; // 章节点落在花瓣上的参数位置
-const PETAL_SPAN_FROM = 0.3; // 知识点沿花瓣的起止参数
-const PETAL_SPAN_TO = 0.94;
-const CHAPTER_R = 225; // 兼容旧导出（≈ 章节点所在半径）
+// 课程层：3D 行星轨道。章节点在主轨道上，每章带一个倾斜的小轨道，知识点绕行。
+const ORBIT_R = 340; // 主轨道半径
+const ORBIT_TILT = 0.42; // 主轨道倾角（约 24°）
+const MOON_BASE = 46; // 小轨道基础半径
+const MOON_STEP = 7; // 每个知识点增加的小轨道半径
+const MOON_TILT = 0.61; // 小轨道倾斜角（约 35°）
+const CHAPTER_R = 340; // 兼容旧导出（章节点所在半径）
 const POINT_CLOUD = 48;
 const POINT_R = 150;
 const SIBLING_R = 135;
-const EXTERNAL_R = 520;
-const DEPTH_R = 420;
+const EXTERNAL_R = 620;
+const DEPTH_R = 620;
 
 let focusGraph = null;
 /** 用户手动拖过的节点位置（本次会话内保留，重建关系图时不丢）。 */
@@ -66,26 +64,57 @@ function spherePoint(i, count, radius, phase = 0) {
   };
 }
 
-/** 课程层：第 i 个章节的花瓣方向角（从正上方开始均匀排开）。 */
-function petalAngle(i, count) {
-  return -Math.PI / 2 + (i * TAU) / Math.max(1, count);
-}
-
-/** 课程层：花瓣曲线上的点，t=0 在中心附近，t=1 在外端。 */
-function petalPoint(i, count, t) {
-  const ang = petalAngle(i, count) + (t - 0.5) * PETAL_OPEN;
-  const r = PETAL_BASE + PETAL_LEN * t;
+/** 主轨道上参数 a（弧度）对应的 3D 点。 */
+function orbitSpot(a) {
   return {
-    x: Math.cos(ang) * r,
-    y: Math.sin(Math.PI * t) * PETAL_TILT,
-    z: Math.sin(ang) * r
+    x: Math.cos(a) * ORBIT_R,
+    y: Math.sin(a) * ORBIT_R * Math.sin(ORBIT_TILT),
+    z: Math.sin(a) * ORBIT_R * Math.cos(ORBIT_TILT)
   };
 }
 
-/** 课程层：外部课程节点排在外环、扇区之间的空隙上。 */
+/** 章节小轨道的两个基向量：u 沿主轨道切向，v 是倾斜后的轨道面法线。 */
+function moonBasis(a, i) {
+  const st = Math.sin(ORBIT_TILT);
+  const ct = Math.cos(ORBIT_TILT);
+  const ux = -Math.sin(a);
+  const uy = Math.cos(a) * st;
+  const uz = Math.cos(a) * ct;
+  const vx = 0;
+  const vy = ct;
+  const vz = -st;
+  const phi = (i % 2 === 0 ? -1 : 1) * MOON_TILT;
+  const c = Math.cos(phi);
+  const s = Math.sin(phi);
+  return {
+    ux,
+    uy,
+    uz,
+    vx: vx * c + Math.cos(a) * s,
+    vy: vy * c,
+    vz: vz * c + Math.sin(a) * s
+  };
+}
+
+/** 小轨道上的点：绕本章节点一圈。 */
+function moonPoint(center, basis, b, r) {
+  const cb = Math.cos(b) * r;
+  const sb = Math.sin(b) * r;
+  return {
+    x: center.x + basis.ux * cb + basis.vx * sb,
+    y: center.y + basis.uy * cb + basis.vy * sb,
+    z: center.z + basis.uz * cb + basis.vz * sb
+  };
+}
+
+/** 课程层：外部课程节点排在外轨道上。 */
 function externalPoint(i, count) {
-  const ang = -Math.PI / 2 + ((i + 0.5) * TAU) / Math.max(1, count);
-  return { x: Math.cos(ang) * EXTERNAL_R, y: 0, z: Math.sin(ang) * EXTERNAL_R };
+  const a = ((i + 0.5) * TAU) / Math.max(1, count);
+  return {
+    x: Math.cos(a) * EXTERNAL_R,
+    y: Math.sin(a) * EXTERNAL_R * Math.sin(ORBIT_TILT),
+    z: Math.sin(a) * EXTERNAL_R * Math.cos(ORBIT_TILT)
+  };
 }
 
 function addNode(nodes, node) {
@@ -235,8 +264,14 @@ export function buildFocus(focusId) {
 
   if (entity.level === 1) {
     const chapters = chaptersOf(entity.id);
+    // 主轨道：一圈冷蓝色椭圆，把章节串起来。
+    const mainTrack = [];
+    for (let k = 0; k <= 48; k++) mainTrack.push(orbitSpot((k / 48) * TAU));
+    tracks.push({ kind: 'main', pts: mainTrack });
+
     chapters.forEach((chapter, i) => {
-      const base = petalPoint(i, chapters.length, PETAL_T);
+      const a = (i * TAU) / Math.max(1, chapters.length);
+      const base = orbitSpot(a);
       const chapterNode = addNode(nodes, {
         id: chapter.id,
         entity: chapter,
@@ -251,19 +286,20 @@ export function buildFocus(focusId) {
       });
       addEdge(edges, edgeMap, center, chapterNode, '', 'hierarchy');
 
-      // 花瓣轨迹：渲染层画成曲线，代替中心到章节的直线。
-      const track = [];
-      for (let s = 0; s <= 10; s++) track.push(petalPoint(i, chapters.length, s / 10));
-      tracks.push({ chapterId: chapter.id, pts: track });
-
+      // 每章一个倾斜的小轨道，知识点像卫星一样绕在本章节点周围。
+      const basis = moonBasis(a, i);
       const pts = pointsOf(chapter.id);
+      const moonR = MOON_BASE + MOON_STEP * Math.min(pts.length, 7);
+      const track = [];
+      for (let s = 0; s <= 24; s++) {
+        track.push(moonPoint(base, basis, (s / 24) * TAU, moonR));
+      }
+      tracks.push({ kind: 'moon', chapterId: chapter.id, pts: track });
+
+      const baseB = pts.length <= 1 ? -Math.PI / 2 : 0;
       pts.forEach((point, j) => {
-        const t =
-          pts.length <= 1
-            ? 0.62
-            : PETAL_SPAN_FROM +
-              ((PETAL_SPAN_TO - PETAL_SPAN_FROM) * (j + 0.5)) / pts.length;
-        const q = petalPoint(i, chapters.length, t);
+        const b = baseB + (j * TAU) / Math.max(1, pts.length);
+        const q = moonPoint(base, basis, b, moonR);
         addPointNode(nodes, edges, edgeMap, chapterNode, point, q.x, q.y, q.z, 16);
       });
     });

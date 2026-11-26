@@ -80,7 +80,7 @@ export function drawFocus(ctx, t, dt) {
   drawGrain(ctx);
 }
 
-/** 课程层花瓣曲线：从中心外沿起，到花瓣外端，颜色取章节色。 */
+/** 课程层轨道环：主轨道用冷蓝色，每章的小轨道用章节色。 */
 function drawTracks(ctx, graph) {
   if (!graph.tracks || !graph.tracks.length) return;
   ctx.save();
@@ -91,10 +91,21 @@ function drawTracks(ctx, graph) {
       return worldToScreen(p.x, p.y);
     });
     if (pts.length < 2) continue;
-    const chapter = graph.byId.get(track.chapterId);
-    const rgb = chapter ? masteryRgb(chapter.entity) : [180, 160, 255];
-    ctx.strokeStyle = rgba(rgb, 0.34);
-    ctx.lineWidth = 1.2;
+    let rgb;
+    let alpha;
+    let width;
+    if (track.kind === 'main') {
+      rgb = [116, 158, 226];
+      alpha = 0.2;
+      width = 1.3;
+    } else {
+      const chapter = graph.byId.get(track.chapterId);
+      rgb = chapter ? masteryRgb(chapter.entity) : [170, 150, 250];
+      alpha = 0.26;
+      width = 1.0;
+    }
+    ctx.strokeStyle = rgba(rgb, alpha);
+    ctx.lineWidth = width;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
