@@ -773,12 +773,8 @@ class WebGLScene {
       const grown = petals.reduce((m, n) => Math.max(m, n.appear || 0), 0);
       if (grown > 0.02) {
         const ringR = PETAL_RING_R;
-        const scored = petals.filter((n) => typeof n.angle === 'number');
-        if (scored.length) {
-          const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
-          const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
-          strokeArc(ringR, a0, a1, Math.max(8, Math.ceil((scored.length + 2) * 9)), 0xc69eff, 0.22 * grown * age * bright, 1, PETAL_TILT, PETAL_SPIN);
-        }
+        // 画成完整一圈：知识点绕整圈铺开，只画覆盖弧段会让点看起来悬在环外。
+        strokeArc(ringR, 0, TAU, 160, 0xc69eff, 0.2 * grown * age * bright, 1, PETAL_TILT, PETAL_SPIN);
         for (const n of petals) {
           const a = n.angle;
           if (typeof a !== 'number') continue;

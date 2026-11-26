@@ -165,19 +165,15 @@ function drawStructures(ctx, graph, t) {
     const grown = pts.reduce((m, n) => Math.max(m, n.appear || 0), 0);
     if (grown > 0.02) {
       const ringR = PETAL_RING_R;
-      const scored = pts.filter((n) => typeof n.angle === 'number');
+      // 完整一圈：知识点绕整圈铺开，只画覆盖弧段会让点看起来悬在环外。
       const arc = [];
-      if (scored.length) {
-        const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
-        const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
-        for (let k = 0; k <= 64; k++) arc.push(projectRadius(ringR, a0 + ((a1 - a0) * k) / 64, PETAL_TILT, PETAL_SPIN));
-        ctx.strokeStyle = rgba(PETAL_RGB, 0.22 * grown * age * bright);
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 6]);
-        tracePath(ctx, arc);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
+      for (let k = 0; k <= 96; k++) arc.push(projectRadius(ringR, (k / 96) * TAU, PETAL_TILT, PETAL_SPIN));
+      ctx.strokeStyle = rgba(PETAL_RGB, 0.2 * grown * age * bright);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 6]);
+      tracePath(ctx, arc);
+      ctx.stroke();
+      ctx.setLineDash([]);
       for (const p of pts) {
         if (typeof p.angle !== 'number') continue;
         const a0 = projectRadius(ringR - 5, p.angle, PETAL_TILT, PETAL_SPIN);
