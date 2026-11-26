@@ -26,6 +26,7 @@ import {
   getEntity,
   getOutline,
   courseOf,
+  chaptersOf,
   pathOf,
   pointsOf,
   topicEdgesFor,
@@ -321,6 +322,116 @@ function relListHtml(n) {
     : '<div class="rel-empty">还没有建立连接。点击「编辑」为它添加关联，让它汇入星图。</div>';
 }
 
+/** 第二步：把某门课程下的“整门课程 / 章节 / 知识点”列成可点选的目标。 */
+function fillTopicTargets(root, entity, courseId) {
+  const course = getEntity(courseId);
+  const list = root.querySelector('.lp-targets');
+  if (!course || !list) return;
+  const rows = [];
+  if (course.id !== entity.id) {
+    rows.push(
+      `<button class="lp-target is-course" type="button" data-act="pick-target" data-id="${esc(course.id)}" aria-pressed="false">` +
+        `<span class="lp-target-name">${esc(course.name)}</span><span class="kind">整门课程</span></button>`
+    );
+  }
+  for (const ch of chaptersOf(course.id)) {
+    if (ch.id !== entity.id) {
+      rows.push(
+        `<button class="lp-target is-chapter" type="button" data-act="pick-target" data-id="${esc(ch.id)}" aria-pressed="false">` +
+          `<span class="lp-target-name">${esc(ch.name)}</span><span class="kind">章节</span></button>`
+      );
+    }
+    for (const pt of pointsOf(ch.id)) {
+      if (pt.id === entity.id) continue;
+      rows.push(
+        `<button class="lp-target is-point" type="button" data-act="pick-target" data-id="${esc(pt.id)}" aria-pressed="false">` +
+          `<span class="lp-target-name">${esc(pt.name)}</span></button>`
+      );
+    }
+  }
+  list.innerHTML = rows.join('') || '<div class="rel-empty">这门课程下没有可连接的其他条目。</div>';
+}
+
+/** 高亮当前选中的目标，并更新底部“将连接到”的提示。 */
+function markTopicTarget(root, id) {
+  const target = getEntity(id);
+  root.querySelectorAll('.lp-target').forEach((btn) => {
+    const on = btn.dataset.id === id;
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  const summary = root.querySelector('[data-role="summary"]');
+  if (!summary) return;
+  if (!target) {
+    summary.hidden = true;
+    summary.textContent = '';
+    return;
+  }
+  summary.hidden = false;
+  summary.innerHTML = `将连接到：<b>${esc(target.level === 1 ? `整门课程「${target.name}」` : target.name)}</b>`;
+}
+
+/** 逐步选择连接目标：先选课程（此时默认就连这门课），再按需细到章节或知识点。 */
+function topicPickerHtml() {
+  const chips = getOutline()
+    .courses.map(
+      (c) =>
+        `<button class="lp-course" type="button" data-act="pick-course" data-id="${esc(c.id)}">` +
+        `<i style="--c:${catColor(c.cat)}"></i>${esc(c.name)}</button>`
+    )
+    .join('');
+  return `<div class="lp" id="topicPicker" data-course="" data-target="">
+    <div class="lp-step" data-step="course">
+      <div class="lp-step-head"><b>1</b><span>选择课程</span></div>
+      <div class="lp-courses">${chips || '<div class="rel-empty">还没有课程</div>'}</div>
+    </div>
+    <div class="lp-step" data-step="target" hidden>
+      <div class="lp-step-head"><b>2</b><span data-role="courseName">课程</span><button class="lp-back" type="button" data-act="pick-course-back">换一门课</button></div>
+      <div class="lp-targets"></div>
+    </div>
+    <div class="lp-summary" data-role="summary" hidden></div>
+  </div>`;
+}
+
+/** 第一步：点课程后展开第二步，并默认选中“整门课程”（此时可直接点建立关系）。 */
+function pickTopicCourse(btn) {
+  const root = document.getElementById('topicPicker');
+  const entity = getEntity(ui.panelNodeId);
+  const course = getEntity(btn.dataset.id);
+  if (!root || !entity || !course) return;
+  root.dataset.course = course.id;
+  root.dataset.target = course.id;
+  root.querySelectorAll('.lp-course').forEach((b) => b.classList.toggle('is-on', b.dataset.id === course.id));
+  const step = root.querySelector('[data-step="target"]');
+  if (step) step.hidden = false;
+  const name = root.querySelector('[data-role="courseName"]');
+  if (name) name.textContent = course.name;
+  fillTopicTargets(root, entity, course.id);
+  markTopicTarget(root, course.id);
+}
+
+/** 第二步：选中具体章节 / 知识点。 */
+function pickTopicTargetNode(btn) {
+  const root = document.getElementById('topicPicker');
+  if (!root) return;
+  root.dataset.target = btn.dataset.id;
+  markTopicTarget(root, btn.dataset.id);
+}
+
+/** 回到第一步，清空已选课程与目标。 */
+function resetTopicPick() {
+  const root = document.getElementById('topicPicker');
+  if (!root) return;
+  root.dataset.course = '';
+  root.dataset.target = '';
+  root.querySelectorAll('.lp-course').forEach((b) => b.classList.remove('is-on'));
+  const step = root.querySelector('[data-step="target"]');
+  if (step) step.hidden = true;
+  const list = root.querySelector('.lp-targets');
+  if (list) list.innerHTML = '';
+  markTopicTarget(root, '');
+}
+
 /** 标题节点（二级章节 / 三级知识点）的侧栏：只关心“在哪里”和“连了谁”。 */
 function renderHeadingPanel(entity) {
   setEditing(false);
@@ -330,19 +441,6 @@ function renderHeadingPanel(entity) {
   const crumb = path.map((p) => esc(p.name)).join(' / ');
   const cat = course ? index.getCategory(course.cat) : null;
   const color = course ? catColor(course.cat) : '#9fb8e8';
-
-  const options = [];
-  for (const c of getOutline().courses) {
-    const list = getOutline()
-      .all.filter((e) => e.id !== entity.id && e.courseId === c.id)
-      .slice(0, 80);
-    if (!list.length) continue;
-    options.push(
-      `<optgroup label="${esc(c.name)}">${list
-        .map((e) => `<option value="${esc(e.id)}">${esc(e.level === 1 ? e.name : `  ${e.name}`)}</option>`)
-        .join('')}</optgroup>`
-    );
-  }
 
   const relHtml = rels.length
     ? rels
@@ -402,8 +500,8 @@ function renderHeadingPanel(entity) {
     <div class="section-label">跨层级关系<span>${rels.length}</span></div>
     <div class="rel-list">${relHtml}</div>
     <div class="field" style="margin-top:14px">
-      <label for="topicTarget">连接到</label>
-      <select id="topicTarget">${options.join('')}</select>
+      <label>连接到<span>先选课程，再决定连整门课还是某个知识点</span></label>
+      ${topicPickerHtml()}
     </div>
     <div class="field">
       <label for="topicLabel">关系标签</label>
@@ -422,9 +520,13 @@ function renderHeadingPanel(entity) {
 function addTopicEdge() {
   const entity = getEntity(ui.panelNodeId);
   if (!entity) return;
-  const target = document.getElementById('topicTarget');
+  const picker = document.getElementById('topicPicker');
   const labelInput = document.getElementById('topicLabel');
-  const otherId = target ? target.value : '';
+  const otherId = picker ? picker.dataset.target : '';
+  if (!otherId) {
+    toast('请先选一门课程，再决定连到课程还是某个知识点');
+    return;
+  }
   const other = getEntity(otherId);
   if (!other || other.id === entity.id) {
     toast('请选择另一个标题');
@@ -442,7 +544,9 @@ function addTopicEdge() {
   scheduleSave();
   refreshOutline();
   rebuildFocus();
+  const scroll = el.panelBody.scrollTop;
   renderHeadingPanel(getEntity(entity.id) || entity);
+  el.panelBody.scrollTop = scroll;
   toast(`已连接「${other.name}」`);
 }
 
@@ -455,7 +559,11 @@ function removeTopicEdge(a, b) {
   refreshOutline();
   rebuildFocus();
   const entity = getEntity(ui.panelNodeId);
-  if (entity) renderHeadingPanel(entity);
+  if (entity) {
+    const scroll = el.panelBody.scrollTop;
+    renderHeadingPanel(entity);
+    el.panelBody.scrollTop = scroll;
+  }
   toast('已删除关系');
 }
 
@@ -890,6 +998,9 @@ export function bindPanel() {
         renderHeadingPanel(getEntity(entity.id) || entity);
       }
     }
+    else if (act === 'pick-course') pickTopicCourse(btn);
+    else if (act === 'pick-course-back') resetTopicPick();
+    else if (act === 'pick-target') pickTopicTargetNode(btn);
     else if (act === 'add-topic') addTopicEdge();
     else if (act === 'remove-topic') removeTopicEdge(btn.dataset.a, btn.dataset.b);
     else if (act === 'open-course') openPanel(btn.dataset.id);
