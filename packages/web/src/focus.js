@@ -476,10 +476,10 @@ export function buildFocus(focusId) {
     leftCount: leftRing.length,
     rightCount: rightRing.length,
     turn: {
-      left: Math.max(0, (leftRing.length - 1) / 2),
-      leftTarget: Math.max(0, (leftRing.length - 1) / 2),
-      right: Math.max(0, (rightRing.length - 1) / 2),
-      rightTarget: Math.max(0, (rightRing.length - 1) / 2)
+      left: Math.max(0, Math.floor((leftRing.length - 1) / 2)),
+      leftTarget: Math.max(0, Math.floor((leftRing.length - 1) / 2)),
+      right: Math.max(0, Math.floor((rightRing.length - 1) / 2)),
+      rightTarget: Math.max(0, Math.floor((rightRing.length - 1) / 2))
     },
     selectedSlot: Math.floor(rightRing.length / 2)
   };
