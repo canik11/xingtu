@@ -1,5 +1,5 @@
-// 局部 3D 关系图：把一个课程 / 章节展开成“中心 + 章节点 + 知识点”的球状图。
-// 几何坐标仍然是确定的，渲染层再做旋转、透视和深度排序。
+// 局部 3D 关系图：课程层用 3D 花瓣（每章一片花瓣、知识点沿花瓣排开），
+// 章节层 / 知识点层仍用球面。几何坐标是确定的，渲染层再做旋转、透视和深度排序。
 import { cam, ui } from './state.js';
 import { data } from './store.js';
 import { worldToScreen, fitFocusView } from './camera.js';
@@ -11,13 +11,22 @@ import {
   pathOf
 } from './outline.js';
 import { projectPoint } from './hierarchy.js';
+import { TAU } from '@starmap/core';
 
-const CHAPTER_R = 195;
+// 课程层：3D 花瓣。每章一片花瓣，知识点沿花瓣从内向外排开。
+const PETAL_BASE = 95; // 花瓣起点半径（中心留空，避免花瓣在圆心挤成一团）
+const PETAL_LEN = 260; // 花瓣长度
+const PETAL_TILT = 95; // 花瓣外端上翘高度
+const PETAL_OPEN = 0.38; // 花瓣张开角（单侧，弧度）
+const PETAL_T = 0.52; // 章节点落在花瓣上的参数位置
+const PETAL_SPAN_FROM = 0.3; // 知识点沿花瓣的起止参数
+const PETAL_SPAN_TO = 0.94;
+const CHAPTER_R = 225; // 兼容旧导出（≈ 章节点所在半径）
 const POINT_CLOUD = 48;
 const POINT_R = 150;
 const SIBLING_R = 135;
-const EXTERNAL_R = 285;
-const DEPTH_R = 280;
+const EXTERNAL_R = 520;
+const DEPTH_R = 420;
 
 let focusGraph = null;
 /** 用户手动拖过的节点位置（本次会话内保留，重建关系图时不丢）。 */
@@ -44,7 +53,7 @@ function trim(text, max = 26) {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-/** 稳定的球面分布，避免每次刷新都跳动。 */
+/** 稳定的球面分布，避免每次刷新都跳动（章节层 / 知识点层 / 兄弟节点用）。 */
 function spherePoint(i, count, radius, phase = 0) {
   const n = Math.max(1, count);
   const y = 1 - (2 * (i + 0.5)) / n;
@@ -55,6 +64,28 @@ function spherePoint(i, count, radius, phase = 0) {
     y: y * radius,
     z: Math.sin(angle) * ring * radius
   };
+}
+
+/** 课程层：第 i 个章节的花瓣方向角（从正上方开始均匀排开）。 */
+function petalAngle(i, count) {
+  return -Math.PI / 2 + (i * TAU) / Math.max(1, count);
+}
+
+/** 课程层：花瓣曲线上的点，t=0 在中心附近，t=1 在外端。 */
+function petalPoint(i, count, t) {
+  const ang = petalAngle(i, count) + (t - 0.5) * PETAL_OPEN;
+  const r = PETAL_BASE + PETAL_LEN * t;
+  return {
+    x: Math.cos(ang) * r,
+    y: Math.sin(Math.PI * t) * PETAL_TILT,
+    z: Math.sin(ang) * r
+  };
+}
+
+/** 课程层：外部课程节点排在外环、扇区之间的空隙上。 */
+function externalPoint(i, count) {
+  const ang = -Math.PI / 2 + ((i + 0.5) * TAU) / Math.max(1, count);
+  return { x: Math.cos(ang) * EXTERNAL_R, y: 0, z: Math.sin(ang) * EXTERNAL_R };
 }
 
 function addNode(nodes, node) {
@@ -187,6 +218,7 @@ export function buildFocus(focusId) {
 
   const nodes = [];
   const edges = [];
+  const tracks = [];
   const edgeMap = new Map();
   const center = addNode(nodes, {
     id: entity.id,
@@ -204,7 +236,7 @@ export function buildFocus(focusId) {
   if (entity.level === 1) {
     const chapters = chaptersOf(entity.id);
     chapters.forEach((chapter, i) => {
-      const base = spherePoint(i, chapters.length, CHAPTER_R, 0.45);
+      const base = petalPoint(i, chapters.length, PETAL_T);
       const chapterNode = addNode(nodes, {
         id: chapter.id,
         entity: chapter,
@@ -219,20 +251,20 @@ export function buildFocus(focusId) {
       });
       addEdge(edges, edgeMap, center, chapterNode, '', 'hierarchy');
 
+      // 花瓣轨迹：渲染层画成曲线，代替中心到章节的直线。
+      const track = [];
+      for (let s = 0; s <= 10; s++) track.push(petalPoint(i, chapters.length, s / 10));
+      tracks.push({ chapterId: chapter.id, pts: track });
+
       const pts = pointsOf(chapter.id);
       pts.forEach((point, j) => {
-        const q = spherePoint(j, pts.length, POINT_CLOUD, i * 0.73);
-        addPointNode(
-          nodes,
-          edges,
-          edgeMap,
-          chapterNode,
-          point,
-          base.x + q.x,
-          base.y + q.y,
-          base.z + q.z,
-          16
-        );
+        const t =
+          pts.length <= 1
+            ? 0.62
+            : PETAL_SPAN_FROM +
+              ((PETAL_SPAN_TO - PETAL_SPAN_FROM) * (j + 0.5)) / pts.length;
+        const q = petalPoint(i, chapters.length, t);
+        addPointNode(nodes, edges, edgeMap, chapterNode, point, q.x, q.y, q.z, 16);
       });
     });
   } else if (entity.level === 2) {
@@ -272,7 +304,6 @@ export function buildFocus(focusId) {
     if (!outside) {
       const other = getEntity(outsideId);
       if (!other) continue;
-      const q = spherePoint(externals.size, Math.max(6, Math.min(18, topicEdges.length)), EXTERNAL_R, 1.1);
       outside = addNode(nodes, {
         id: other.id,
         entity: other,
@@ -280,9 +311,9 @@ export function buildFocus(focusId) {
         level: other.level,
         label: trim(other.name, 24),
         name: other.name,
-        x: q.x,
-        y: q.y,
-        z: q.z,
+        x: 0,
+        y: 0,
+        z: 0,
         r: 3.5
       });
       externals.set(outsideId, outside);
@@ -303,7 +334,6 @@ export function buildFocus(focusId) {
       if (!outside) {
         const other = getEntity(otherId);
         if (!other) continue;
-        const q = spherePoint(externals.size, 12, EXTERNAL_R, 0.5);
         outside = addNode(nodes, {
           id: other.id,
           entity: other,
@@ -311,9 +341,9 @@ export function buildFocus(focusId) {
           level: 1,
           label: trim(other.name, 24),
           name: other.name,
-          x: q.x,
-          y: q.y,
-          z: q.z,
+          x: 0,
+          y: 0,
+          z: 0,
           r: 3.8
         });
         externals.set(otherId, outside);
@@ -321,6 +351,15 @@ export function buildFocus(focusId) {
       addEdge(edges, edgeMap, center, outside, edge.label, 'course');
     }
   }
+
+  // 外部课程统一排到外环，避免不同来路的外部节点叠在一起。
+  const extNodes = [...externals.values()];
+  extNodes.forEach((n, i) => {
+    const q = externalPoint(i, extNodes.length);
+    n.x = q.x;
+    n.y = q.y;
+    n.z = q.z;
+  });
 
   for (const node of nodes) {
     const saved = manualPositions.get(positionKey(entity.id, node.id));
@@ -338,6 +377,7 @@ export function buildFocus(focusId) {
     center,
     nodes,
     edges,
+    tracks,
     byId: new Map(nodes.map((n) => [n.id, n])),
     origin: entity,
     path: pathOf(entity.id),

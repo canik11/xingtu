@@ -69,6 +69,7 @@ export function drawFocus(ctx, t, dt) {
   const graph = getFocus();
   if (!graph) return;
 
+  drawTracks(ctx, graph);
   drawEdges(ctx, t, graph);
   const ordered = drawOrder(graph);
   drawHalos(ctx, t, graph, ordered);
@@ -77,6 +78,29 @@ export function drawFocus(ctx, t, dt) {
 
   drawVignette(ctx);
   drawGrain(ctx);
+}
+
+/** 课程层花瓣曲线：从中心外沿起，到花瓣外端，颜色取章节色。 */
+function drawTracks(ctx, graph) {
+  if (!graph.tracks || !graph.tracks.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const track of graph.tracks) {
+    const pts = track.pts.map((q) => {
+      const p = projectFocusNode(q);
+      return worldToScreen(p.x, p.y);
+    });
+    if (pts.length < 2) continue;
+    const chapter = graph.byId.get(track.chapterId);
+    const rgb = chapter ? masteryRgb(chapter.entity) : [180, 160, 255];
+    ctx.strokeStyle = rgba(rgb, 0.34);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawEdges(ctx, t, graph) {
@@ -96,9 +120,16 @@ function drawEdges(ctx, t, graph) {
     const pb = screenPos(e.pb);
     if (!onScreen(pa) && !onScreen(pb)) continue;
 
+    const isExternalEdge = e.kind === 'topic' || e.kind === 'course';
+    // 外部关系线默认不画，避免密集关系把局部图填满；
+    // 只有选中端点、悬停端点或悬停到关系线本身时才显形。
     const active =
       (ui.selection && (e.a === ui.selection || e.b === ui.selection)) ||
-      (hoverEdge && hoverEdge.a === e.a && hoverEdge.b === e.b);
+      (hoverEdge && hoverEdge.a === e.a && hoverEdge.b === e.b) ||
+      (ui.hover && (ui.hover.id === e.a || ui.hover.id === e.b));
+    if (isExternalEdge && !active) continue;
+    // 课程层中心到章节的层级边改由花瓣曲线表达，不再画直线。
+    if (graph.level === 1 && e.kind === 'hierarchy') continue;
     let alpha = e.kind === 'topic' ? 0.36 : e.kind === 'course' ? 0.2 : 0.23;
     if (ui.selection) {
       alpha = active ? 0.62 : adjacency.has(e.a) || adjacency.has(e.b) ? alpha * 0.6 : alpha * 0.12;
@@ -171,7 +202,7 @@ function drawHalos(ctx, t, graph, ordered) {
     const dim = dimOf(n);
     const r = radiusOf(n);
     const rgb = masteryRgb(n.entity);
-    const halo = r * (selected ? 9 : 7.2);
+    const halo = r * (selected ? 4.8 : n.kind === 'point' ? 2.6 : 3.4);
     const g = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, halo);
     g.addColorStop(0, rgba(rgb, 0.26 * dim * age));
     g.addColorStop(0.38, rgba(rgb, 0.12 * dim * age));
@@ -193,7 +224,8 @@ function drawHalos(ctx, t, graph, ordered) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, r * 3.3 + pulse * 5, 0, TAU);
       ctx.stroke();
-    } else {
+    } else if (n.kind !== 'point') {
+      // 知识点不叠星芒，只留光晕，避免密集时糊成一团。
       drawIdleFlare(ctx, p.x, p.y, r, n.id, t, rgb, dim * age);
     }
   }
@@ -246,8 +278,8 @@ function drawLabels(ctx, t, graph, ordered) {
     const external = n.kind === 'external';
     // 背面节点不抢正面的标签；章节视图的三级知识点和跨层级端点例外，保证名字可见。
     if (depth < 0.16 && !selected && !(graph.level === 2 && n.kind === 'point') && !external) continue;
-    // 进入二级章节后必须直接看到三级知识点的名字；课程总图仍按缩放控制密度。
-    if (n.kind === 'point' && !selected && graph.level !== 2 && cam.scale < 1.35) continue;
+    // 课程总图的知识点默认不显示名字（只留光点），悬停或选中才出现；章节层照旧。
+    if (n.kind === 'point' && !selected && graph.level === 1) continue;
     const dim = dimOf(n) * age * (external ? 0.9 : 1);
     const size = external
       ? 9.8
