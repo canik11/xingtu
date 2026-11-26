@@ -9,7 +9,7 @@ import { openPanel, closePanel, selectNode, isPanelOpen } from './ui/panel.js';
 import { isAddOpen } from './ui/add-modal.js';
 import { nodeAt3D, rotateScene, rotateFocus, moveSphereNode } from './hierarchy.js';
 import { enterLocal, back } from './navigation.js';
-import { nodeAtFocus, edgeAtFocus, fitFocus, moveFocusNode, projectFocusNode, spinTurn, snapTurn, dragTurn, getFocus } from './focus.js';
+import { nodeAtFocus, edgeAtFocus, fitFocus, moveFocusNode, projectFocusNode, setOpenChapter, cycleOpenChapter, getFocus } from './focus.js';
 import * as sfx from './audio/sfx.js';
 
 /** 选中一颗星时按它的层级和屏幕位置发声。 */
@@ -63,31 +63,6 @@ function openFocusNode(node) {
     openPanel(entity.id);
   }
 }
-// 双转盘：判断指针是否落在左右转盘的环带里。
-function turnZoneAt(sx, sy) {
-  const graph = getFocus();
-  if (!graph || !graph.turn) return null;
-  const cp = projectFocusNode(graph.center);
-  const cs = worldToScreen(cp.x, cp.y);
-  const d = Math.hypot(sx - cs.x, sy - cs.y);
-  const r = 300 * cam.scale;
-  if (d < r * 0.5 || d > r * 1.45) return null;
-  if (sx < cs.x - 20 && graph.leftCount) return 'spinLeft';
-  if (sx > cs.x + 20 && graph.rightCount) return 'spinRight';
-  return null;
-}
-
-// 转盘吸附后把中间的那个节点设为选中。
-function syncTurnSelection(side) {
-  const graph = getFocus();
-  if (!graph) return;
-  const ring = side === 'left' ? graph.leftRing : graph.rightRing;
-  if (!ring || !ring.length) return;
-  const at = Math.round(side === 'left' ? graph.turn.leftTarget : graph.turn.rightTarget);
-  const node = ring[Math.max(0, Math.min(ring.length - 1, at))];
-  if (node) ui.selection = node.id;
-}
-
 
 /** 绑定画布与全局事件。 */
 export function bindInteraction() {
@@ -180,10 +155,11 @@ export function bindInteraction() {
     if (hit) {
       selectNode(hit.id);
       playSelect(hit, e.clientX);
+      // 单击章节：展开这一章的知识环（不改变当前中心）。
+      if (hit.ring === 'ring' && hit.level === 2) setOpenChapter(hit.id);
     }
-    const spinMode = hit ? null : turnZoneAt(e.clientX, e.clientY);
     ui.dragNode = {
-      mode: hit ? 'node' : spinMode || 'rotate',
+      mode: hit ? 'node' : 'rotate',
       hit,
       startX: e.clientX,
       startY: e.clientY,
@@ -248,17 +224,6 @@ export function bindInteraction() {
         return;
       }
 
-      if (drag.mode === 'spinLeft' || drag.mode === 'spinRight') {
-        const dx = e.clientX - drag.lastX;
-        drag.lastX = e.clientX;
-        if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4) {
-          drag.moved = true;
-          canvas.classList.add('grabbing');
-        }
-        if (drag.moved) dragTurn(drag.mode === 'spinLeft' ? 'left' : 'right', -dx / (55 * cam.scale));
-        return;
-      }
-
       if (drag.mode === 'rotate') {
         const dx = e.clientX - drag.lastX;
         const dy = e.clientY - drag.lastY;
@@ -306,13 +271,6 @@ export function bindInteraction() {
       canvas.releasePointerCapture(e.pointerId);
     } catch (err) {
       /* ignore */
-    }
-
-    if (drag.mode === 'spinLeft' || drag.mode === 'spinRight') {
-      const side = drag.mode === 'spinLeft' ? 'left' : 'right';
-      snapTurn(side);
-      syncTurnSelection(side);
-      return;
     }
 
     if (drag.mode === 'orbit') {
@@ -366,24 +324,12 @@ export function bindInteraction() {
     (e) => {
       e.preventDefault();
       const graph = ui.level === 'local' ? getFocus() : null;
-      if (graph && graph.turn) {
-        const cp = projectFocusNode(graph.center);
-        const cs = worldToScreen(cp.x, cp.y);
-        const dir = e.deltaY > 0 ? 1 : -1;
-        if (e.clientX < cs.x - 30 && graph.leftCount) {
-          const node = spinTurn('left', dir);
-          if (node) {
-            ui.selection = node.id;
-            playSelect(node, e.clientX);
-          }
-          return;
-        }
-        if (e.clientX > cs.x + 30 && graph.rightCount) {
-          const node = spinTurn('right', dir);
-          if (node) {
-            ui.selection = node.id;
-            playSelect(node, e.clientX);
-          }
+      if (graph && graph.level === 1 && graph.ringCount > 1) {
+        // 滚轮在章节之间切换展开的那一章，选中同步到该章。
+        const node = cycleOpenChapter(e.deltaY > 0 ? 1 : -1);
+        if (node) {
+          ui.selection = node.id;
+          playSelect(node, e.clientX);
           return;
         }
       }

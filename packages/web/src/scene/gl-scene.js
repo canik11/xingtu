@@ -1,4 +1,4 @@
-// WebGL 场景：星空 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
+// WebGL 场景：星轨 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
 import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import { TAU, clamp, mod } from '@starmap/core';
 import { cam, ui, view } from '../state.js';
@@ -24,7 +24,7 @@ const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
 const LABEL_SCALE = 0.85;
 
-/** 形状骨架星尘的数量与变形时长（毫秒）。 */
+/** 形状骨架星尘的数量与变形时长（毫秒）。*/
 const DUST_COUNT = 720;
 const DUST_DUR = 1350;
 
@@ -35,7 +35,7 @@ const mixRgb = (a, b, t) => [
   Math.round(a[2] + (b[2] - a[2]) * t)
 ];
 
-/** 星海总亮度倍率与星芒倍率。 */
+/** 星海总亮度倍率与星芒倍率。*/
 function modeGlow() {
   return quality().three.glow;
 }
@@ -45,7 +45,7 @@ function modeSparkle() {
 const isLocal = () => ui.level === 'local';
 const range = (value, a, b) => Math.max(a, Math.min(b, value));
 
-/** Pixi Graphics 没有虚线，用等长短线段拼出来（dash/gap 单位是屏幕像素）。 */
+/** Pixi Graphics 没有虚线，用等长短线段拼出来（dash/gap 单位是屏幕像素）。*/
 function strokeDashed(g, ax, ay, bx, by, width, color, alpha, dash = 9, gap = 7) {
   const dx = bx - ax;
   const dy = by - ay;
@@ -137,7 +137,7 @@ class WebGLScene {
     this.graphMask.visible = false;
     this.root.addChild(this.graphMask);
 
-    // 形状骨架星尘：几百个极小的星点把当前星海的轮廓勾出来，
+    // 形状骨架星尘：几百个极小的星点把当前星海的轮廓勾出来。
     // 这样即便课程只有两三门，切换形状时也能看见星系盘、星环或双螺旋的骨架。
     this.shapeDust = new Container();
     this.shapeDust.eventMode = 'none';
@@ -550,11 +550,13 @@ class WebGLScene {
     }
   }
 
+// 新版 WebGL 局部图绘制：星轨 · 知识环。
   drawGraphLocal(t, dt) {
     const graph = getFocus();
     if (!graph) {
       this.edgeGlow.clear();
       this.edgeMain.clear();
+      if (this.focusStruct) this.focusStruct.clear();
       this.usedNodes.clear();
       this.drawRings(0, 0, 0, [255, 255, 255], false, t);
       this.drawEdgePulses([], t);
@@ -562,6 +564,7 @@ class WebGLScene {
       return;
     }
     const style = scaledAppearance();
+    const age = bornAge(graph.born, t);
     const positions = new Map();
     const depths = new Map();
     for (const n of graph.nodes) {
@@ -573,8 +576,7 @@ class WebGLScene {
     const rads = new Map();
     for (const n of graph.nodes) {
       const depth = depths.get(n.id) || 0;
-      const base = Math.max(1.8, n.r * cam.scale * (0.74 + depth * 0.5)) * style.nodeSize;
-      rads.set(n.id, base);
+      rads.set(n.id, Math.max(1.8, n.r * cam.scale * (0.74 + depth * 0.5)) * style.nodeSize);
     }
     const adjacency = new Set();
     if (ui.selection) {
@@ -583,66 +585,72 @@ class WebGLScene {
         if (e.b === ui.selection) adjacency.add(e.a);
       }
     }
-    const age = bornAge(graph.born, t);
-    const edgeLabels = [];
+    this.drawLocalStructures(graph, age);
     this.edgeGlow.clear();
     this.edgeMain.clear();
     const pulseInfos = [];
+    const edgeLabels = [];
 
     for (const e of graph.edges) {
       const pa = positions.get(e.pa.id);
       const pb = positions.get(e.pb.id);
       if (!pa || !pb) continue;
       if (!this.onScreen(pa, 70) && !this.onScreen(pb, 70)) continue;
+      const petalNode = e.pa.ring === 'petal' ? e.pa : e.pb.ring === 'petal' ? e.pb : null;
+      const appear = petalNode ? clamp(petalNode.appear || 0, 0, 1) : 1;
+      if (appear < 0.02) continue;
+      // 外部关系只在被选中或悬停时出现，平时让画面只保留本图自己的结构。
+      const externalEdge = e.pa.kind === 'external' || e.pb.kind === 'external';
       const active = (ui.selection && (e.a === ui.selection || e.b === ui.selection)) ||
-        (ui.hoverEdge && ui.hoverEdge.a === e.a && ui.hoverEdge.b === e.b);
-      let alpha = e.kind === 'topic' ? 0.36 : e.kind === 'course' ? 0.2 : 0.23;
-      if (ui.selection) {
-        alpha = active ? 0.62 : (adjacency.has(e.a) || adjacency.has(e.b) ? alpha * 0.6 : alpha * 0.12);
+        (ui.hoverEdge && ui.hoverEdge.a === e.a && ui.hoverEdge.b === e.b) ||
+        (ui.hover && (ui.hover.id === e.a || ui.hover.id === e.b));
+      if (externalEdge && !active) continue;
+      let alpha;
+      if (petalNode) alpha = (active ? 0.3 : 0.08) * appear;
+      else if (graph.level === 1) {
+        // 中心 → 章节：展开的那一章更亮，其余保持一根能看出结构的细线。
+        const chapter = e.pb.ring === 'ring' ? e.pb : e.pa.ring === 'ring' ? e.pa : null;
+        alpha = chapter && chapter.id === graph.openId ? 0.26 : 0.1;
+      } else {
+        alpha = active ? 0.5 : 0.2;
       }
-      const edgeDepth = Math.max(depths.get(e.pa.id), depths.get(e.pb.id));
-      alpha *= 0.42 + edgeDepth * 0.58;
+      if (alpha <= 0.004) continue;
+      const edgeDepth = Math.max(depths.get(e.pa.id) || 0, depths.get(e.pb.id) || 0);
+      alpha *= 0.45 + edgeDepth * 0.55;
+      alpha = clamp(alpha * style.edgeBrightness, 0, 0.7);
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-      const color = rgbHex(edgeRgb);
-      // 外部节点的关系线改虚线：一眼区分“本节点下级”和“别的课程/章节”。
-      const dashed = e.pa.kind === 'external' || e.pb.kind === 'external';
-      alpha = clamp(alpha * style.edgeBrightness, 0, 0.7);
-      const glowWidth = active ? 8 : e.kind === 'topic' ? 6.5 : 6;
-      const glowAlpha = gold ? Math.min(0.3, alpha * 0.22) : Math.min(0.2, alpha * 0.16);
-      const mainWidth = active ? 1.4 : 0.9;
-      const mainAlpha = gold ? Math.min(0.8, alpha * 1.08) : alpha;
-      if (dashed) {
-        strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
+      const color = petalNode ? 0xc69eff : rgbHex(edgeRgb);
+      const glowWidth = petalNode ? 0 : active ? 8 : 6;
+      const glowAlpha = Math.min(0.22, alpha * 0.2);
+      const mainWidth = active ? 1.45 : 0.95;
+      const mainAlpha = Math.min(0.78, alpha * (gold ? 1.08 : 1));
+      if (externalEdge) {
+        if (glowWidth > 0) {
+          strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
+        }
         strokeDashed(this.edgeMain, pa.x, pa.y, pb.x, pb.y, mainWidth, color, mainAlpha);
       } else {
-        this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
-          width: glowWidth,
-          color,
-          alpha: glowAlpha
-        });
+        if (glowWidth > 0) {
+          this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
+            width: glowWidth,
+            color,
+            alpha: glowAlpha
+          });
+        }
         this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
           width: mainWidth,
           color,
           alpha: mainAlpha
         });
       }
-      if (active) pulseInfos.push({ pa, pb, color, alpha, gold });
-      if ((active || (ui.hoverEdge && ui.hoverEdge.a === e.a && ui.hoverEdge.b === e.b)) && e.label) {
-        edgeLabels.push({ e, pa, pb, active });
-      }
+      if (!petalNode) pulseInfos.push({ pa, pb, color, alpha, gold });
+      // 关系名默认不铺满画面：只有悬停，或选中的不是中心节点时才显示。
+      const wantsLabel = ui.hoverEdge || (ui.selection && ui.selection !== graph.center.id);
+      if (active && wantsLabel && e.label) edgeLabels.push({ e, pa, pb });
     }
 
     this.drawEdgePulses(pulseInfos, t);
-
-    for (const e of edgeLabels) {
-      const mx = (e.pa.x + e.pb.x) / 2;
-      const my = (e.pa.y + e.pb.y) / 2 - 8;
-      const label = this.getLabel(`e:${e.e.a}:${e.e.b}`, e.e.label, 11, '400', 0xcfe2ff, 0.5);
-      label.position.set(mx, my);
-      label.rotation = 0;
-      label.alpha = 0.78;
-    }
 
     const hover = hoveredId();
     const compact = graph.level >= 2;
@@ -650,23 +658,120 @@ class WebGLScene {
     this.usedNodes.clear();
     const placed = [];
     for (const n of ordered) {
+      if (n.show === false) continue;
       const p = positions.get(n.id);
       if (!p || !this.onScreen(p, 50)) continue;
+      const appear = n.ring === 'petal' ? clamp(n.appear || 0, 0, 1) : 1;
+      if (appear < 0.02) continue;
       const depth = depths.get(n.id) || 0;
-      const rad = rads.get(n.id) ?? Math.max(1.8, n.r * cam.scale * (0.74 + depth * 0.5)) * style.nodeSize;
+      const rad = rads.get(n.id) ?? 2;
       const selected = n.id === ui.selection || n.id === hover;
       const external = n.kind === 'external';
-      let dim = (0.38 + depth * 0.62) * age;
-      if (ui.selection && n.id !== ui.selection) {
-        dim *= adjacency.has(n.id) ? 0.72 * (0.38 + depth * 0.62) : 0.16 * (0.38 + depth * 0.62);
-      }
+      let dim = (0.42 + depth * 0.58) * age * appear;
+      if (ui.selection && n.id !== ui.selection) dim *= adjacency.has(n.id) ? 0.78 : 0.42;
       const rgb = masteryRgb(n.entity);
-      this.drawNode(n.id, p.x, p.y, rad, depth, dim, selected, n.id === hover, rgb, 1, n.kind === 'point', false, t, style.nodeBrightness, compact ? 0.7 : 1, style.nodeStarSize);
+      this.drawNode(n.id, p.x, p.y, rad, depth, clamp(dim, 0, 1), selected, n.id === hover, rgb, 1, n.kind === 'point', false, t, style.nodeBrightness, compact ? 0.7 : 1, style.nodeStarSize);
       this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);
       if (n.id === ui.selection) this.drawRings(p.x, p.y, rad, rgb, true, t, compact);
     }
+    // 关系标签最后画，避免被节点光晕盖住：放在靠近外环节点的一侧，别压住内环与知识环的字。
+    for (const item of edgeLabels) {
+      const s = 0.72;
+      const mx = item.pa.x + (item.pb.x - item.pa.x) * s;
+      let my = item.pa.y + (item.pb.y - item.pa.y) * s - 8;
+      const label = this.getLabel(`e:${item.e.a}:${item.e.b}`, item.e.label, 11, '400', 0xcfe2ff, 0.5);
+      label.anchor.set(0.5, 0.5);
+      const w = label.width;
+      let guard = 0;
+      while (
+        guard++ < 4 &&
+        placed.some(
+          (r) => mx - w / 2 < r.x + r.w + 4 && mx + w / 2 > r.x - 4 && my - 6 < r.y + r.h + 3 && my + 6 > r.y - 3
+        )
+      ) {
+        my -= 13;
+      }
+      label.position.set(mx, my);
+      label.alpha = 0.78;
+      placed.push({ x: mx - w / 2, y: my - 6, w, h: 12 });
+    }
     if (!ui.selection) this.drawRings(0, 0, 0, [255, 255, 255], false, t);
     this.clearUnused();
+  }
+
+  /** 局部图结构层：同心轨道、内环刻度、展开章节的知识环弧线。*/
+  drawLocalStructures(graph, age) {
+    const g = this.localStruct();
+    g.clear();
+    const proj = (radius, angle) => {
+      const p = projectFocusNode({ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, z: 0 });
+      return worldToScreen(p.x, p.y);
+    };
+    const strokeArc = (radius, a0, a1, steps, color, alpha, width = 1) => {
+      const p0 = proj(radius, a0);
+      g.moveTo(p0.x, p0.y);
+      for (let i = 1; i <= steps; i++) {
+        const p = proj(radius, a0 + ((a1 - a0) * i) / steps);
+        g.lineTo(p.x, p.y);
+      }
+      g.stroke({ width, color, alpha });
+    };
+
+    // 内环：整圈极淡的轨道线，让人一眼看到「所有章节都在这条环上」。
+    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.06 * age);
+    // 外环：只有真的存在跨条目关系时才出现。
+    if (graph.outerCount) strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.035 * age);
+
+    // 内环刻度：每个下级节点所在角度画一小段径向刻线。
+    for (const n of graph.ringNodes || []) {
+      const a = n.angle ?? 0;
+      const p1 = proj(graph.ringRadius - 7, a);
+      const p2 = proj(graph.ringRadius + 7, a);
+      g.moveTo(p1.x, p1.y).lineTo(p2.x, p2.y).stroke({
+        width: 1.1,
+        color: n.kind === 'chapter' ? 0xc69eff : 0x80b2f4,
+        alpha: 0.16 * age
+      });
+    }
+
+    // 知识环：展开的那一章，它的知识点沿内环外侧的一圈均匀铺开。
+    const open = graph.openId ? graph.byId.get(graph.openId) : null;
+    if (open) {
+      const petals = graph.nodes.filter((n) => n.ring === 'petal' && n.chapterId === open.id);
+      const grown = petals.reduce((m, n) => Math.max(m, n.appear || 0), 0);
+      if (grown > 0.02) {
+        const ringR = graph.ringRadius + 100;
+        const scored = petals.filter((n) => typeof n.angle === 'number');
+        if (scored.length) {
+          const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
+          const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
+          strokeArc(ringR, a0, a1, Math.max(8, Math.ceil((scored.length + 2) * 9)), 0xc69eff, 0.11 * grown * age);
+        }
+        for (const n of petals) {
+          const a = n.angle;
+          if (typeof a !== 'number') continue;
+          const p0 = proj(ringR - 5, a);
+          const p1 = proj(ringR + 5, a);
+          g.moveTo(p0.x, p0.y).lineTo(p1.x, p1.y).stroke({
+            width: 1,
+            color: 0xc69eff,
+            alpha: 0.1 * grown * age
+          });
+        }
+      }
+    }
+  }
+
+  /** 结构层单独一层，懒创建并插在关系线下面。*/
+  localStruct() {
+    if (!this.focusStruct) {
+      this.focusStruct = new Graphics();
+      this.focusStruct.blendMode = 'add';
+      this.focusStruct.eventMode = 'none';
+      const at = this.graphRoot.getChildIndex(this.edgeGlow);
+      this.graphRoot.addChildAt(this.focusStruct, at);
+    }
+    return this.focusStruct;
   }
 
   draw3DLabel(v, p, rad, dim, selected, t, placed = null) {
@@ -714,32 +819,98 @@ class WebGLScene {
     label.alpha = clamp(dim * (v.kind === 'chapter' ? 0.34 + v.depth * 0.58 : 0.55 + v.depth * 0.55), 0.06, 1);
   }
 
+// 新版 WebGL 局部图标签：朝外对齐，章节未展开时补一行知识点数量。
   drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t) {
     if (dim < 0.04) return;
-    if (depth < 0.16 && !selected && !(graph.level === 2 && n.kind === 'point') && !external) return;
-    if (n.kind === 'point' && !selected && graph.level !== 2 && cam.scale < 1.35) return;
-    const size = (external
-      ? 9.8
-      : (n.kind === 'course' ? Math.max(12, Math.min(18, 14 * cam.scale)) : n.kind === 'chapter' ? 10.8 : 10.2) *
-        (0.86 + depth * 0.22)) * LABEL_SCALE;
-    const placeAbove = external && p.y > view.h * 0.72;
-    let y = placeAbove ? p.y - rad - 12 : p.y + rad + (n.kind === 'course' ? 16 : 11);
-    const label = this.getLabel(`n:${n.id}`, n.label, size, n.kind === 'course' ? '600' : '400', rgbHex(masteryRgb(n.entity)), 0);
-    label.position.set(p.x, y);
-    label.alpha = (selected ? 0.98 : external ? 0.74 : 0.8) * (0.55 + depth * 0.45);
-    if (external) {
-      const w = label.width;
-      label.x = Math.max(w / 2 + 7, Math.min(view.w - w / 2 - 7, p.x));
+    const center = n.ring === 'center';
+    const appear = n.ring === 'petal' ? clamp(n.appear || 0, 0, 1) : 1;
+    if (appear < 0.04) return;
+    const base = center
+      ? Math.max(13, Math.min(19, 14.5 * cam.scale))
+      : external
+        ? 9.8
+        : n.kind === 'chapter'
+          ? 11.4
+          : n.ring === 'petal'
+            ? 9.8
+            : 10.2;
+    const size = base * LABEL_SCALE;
+    const angle = n.angle ?? 0;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const isPetal = n.ring === 'petal';
+    // 章节/下级节点按左右半圈朝外排；知识环上的点按所在方向朝外；外部节点字朝圆外。
+    const side = center ? 0 : cosA >= 0 ? 1 : -1;
+    let anchorX = side > 0 ? 0 : side < 0 ? 1 : 0.5;
+    let x;
+    let y;
+    if (center) {
+      x = p.x;
+      y = p.y + rad + 16;
+    } else if (isPetal) {
+      if (Math.abs(cosA) > 0.42) {
+        x = p.x + side * (rad + 9);
+        y = p.y + sinA * (rad + 12);
+      } else {
+        x = p.x;
+        // 顶部/底部的点：字压在点的外侧，并让相邻两个上下错开，免得横排互相压。
+        y = p.y + (sinA < 0 ? -(rad + 13) : rad + 13) + (n.slot % 2 ? 13 : -13);
+        anchorX = 0.5;
+      }
+    } else if (external) {
+      x = p.x + cosA * (rad + 10);
+      y = p.y + sinA * (rad + 10);
+    } else {
+      x = p.x + side * (rad + 9);
+      y = p.y;
     }
-    if (n.kind === 'course' || n.kind === 'chapter' || external || (n.kind === 'point' && graph.level === 2)) {
-      const box = { x: label.x - label.width / 2, y: label.y - 2, w: label.width, h: label.height + 4 };
+    // 知识点名普遍很长：沿环排开时统一截断，保证相邻两个不打架。
+    let text = n.label;
+    if (isPetal && text.length > 10) text = `${text.slice(0, 9)}…`;
+    const alpha = clamp((selected ? 0.98 : external ? 0.7 : 0.82) * (0.55 + depth * 0.45) * appear, 0, 1);
+    const label = this.getLabel(
+      `n:${n.id}`,
+      text,
+      size,
+      selected || center ? '600' : '400',
+      rgbHex(masteryRgb(n.entity)),
+      0
+    );
+    label.anchor.set(anchorX, 0.5);
+    label.position.set(x, y);
+    label.alpha = alpha;
+    if (!center) {
+      // 贴边的标签往里收，别被屏幕切掉。
+      const w = label.width;
+      if (side > 0) label.x = Math.min(label.x, view.w - w - 8);
+      else if (side < 0) label.x = Math.max(label.x, w + 8);
+    }
+
+    const isChapter = n.kind === 'chapter';
+    const showMeta = isChapter && graph.openId !== n.id && n.pointCount > 0;
+    if (center || isPetal || isChapter || external || (n.kind === 'point' && graph.level === 2)) {
+      const w = label.width;
+      const box = {
+        x0: label.x - (anchorX > 0.5 ? w : anchorX < 0.5 ? 0 : w / 2),
+        x1: label.x + (anchorX > 0.5 ? 0 : anchorX < 0.5 ? w : w / 2),
+        y0: y - size / 2,
+        y1: y + size / 2 + (showMeta ? 12 : 0)
+      };
       let guard = 0;
-      while (guard++ < 9 && placed.some((r) => Math.abs(r.y + r.h / 2 - (box.y + box.h / 2)) < r.h + 3 && Math.abs(r.x + r.w / 2 - (box.x + box.w / 2)) < (r.w + box.w) / 2)) {
+      while (guard++ < 8 && placed.some((r) => box.x0 < r.x1 + 4 && box.x1 > r.x0 - 4 && box.y0 < r.y1 + 3 && box.y1 > r.y0 - 3)) {
         y += size + 3;
         label.y = y;
-        box.y = y - 2;
+        box.y0 = y - size / 2;
+        box.y1 = y + size / 2 + (showMeta ? 12 : 0);
       }
       placed.push(box);
+    }
+
+    if (showMeta) {
+      const meta = this.getLabel(`n:${n.id}:meta`, `${n.pointCount} 个知识点`, 8.8 * LABEL_SCALE, '400', 0x8fa9c9, 0);
+      meta.anchor.set(anchorX, 0.5);
+      meta.position.set(label.x, label.y + size * 0.5 + 7);
+      meta.alpha = alpha * 0.62;
     }
   }
 
@@ -749,7 +920,7 @@ class WebGLScene {
 
   /**
    * 心跳节拍：球心透光随节拍亮起又落下，每拍再从星海轮廓荡出一圈极细的柔光。
-   * 透光是整片区域一起呼吸，细环只在轮廓外 1.45 倍以内扩散，两层都很轻，
+   * 透光是整片区域一起呼吸，细环只在轮廓。1.45 倍以内扩散，两层都很轻，
    * 不会像旧版那样把潮汐环放大成粗重光带。
    */
   breathRipple() {

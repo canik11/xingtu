@@ -1,7 +1,7 @@
-// 局部 3D 关系图：双转盘布局。
-// 每一级 = 中心节点 + 左侧「外部关系」转盘 + 右侧「下级节点」转盘；
-// 右侧选中项再向外展开一层（章节 → 知识点）。几何用 XY 平面上的圆弧，
-// 投影时由 focusRot 提供轻微的 3D 倾斜。
+// 局部关系图：星轨 · 知识环。
+// 层级是同心圆：中心是当前条目，内环是它的直接下级，外环是跟它有跨块关系的外部条目。
+// 课程层的内环章节可以展开——选中的那一章把知识点沿内环外侧的一整圈铺开，
+// 其余章节只保留一颗节点和一个知识点计数，结构一眼读完，不用来回转动。
 import { cam, ui } from './state.js';
 import { data } from './store.js';
 import { worldToScreen, fitFocusView } from './camera.js';
@@ -14,20 +14,26 @@ import {
 } from './outline.js';
 import { projectPoint } from './hierarchy.js';
 
-// 左侧外部关系转盘
-const TURN_L_RADIUS = 300;
-const TURN_L_SPAN = 1.02; // 约 58°
-// 右侧下级转盘
-const TURN_R_RADIUS = 300;
-const TURN_R_SPAN = 1.16; // 约 66°
-// 选中章节向外展开的知识点弧
-const POINT_RING_R = 500;
-const POINT_STEP = 0.135; // 知识点之间的弧度
+const TAU = Math.PI * 2;
+// 透视相机深度：只做轻微倾斜，让同心圆有纵深感，不改变布局本身。
 const DEPTH_R = 780;
+// 内环：章节 / 知识点 / 同章兄弟。
+export const RING_R = 232;
+// 知识环：选中章节的知识点沿内环外侧的一整圈铺开（放得下十几二十个，也不会互相压）。
+const PETAL_RING_R = RING_R + 100;
 
-// 兼容旧导出
-const EXTERNAL_R = 640;
-const CHAPTER_R = 340;
+/** 第 slot 个知识点在知识环上的角度：以父章节方向为起点，整圈均匀铺开。 */
+function knowledgeAngle(parentAngle, slot, count) {
+  const total = Math.max(1, count);
+  if (total === 1) return parentAngle ?? 0;
+  return (parentAngle ?? 0) + (slot / total) * TAU;
+}
+// 外环：跨条目的外部关系。
+export const OUTER_R = 480;
+
+// 兼容旧导出名（外部若还有引用不至于报错）。
+export const EXTERNAL_R = OUTER_R;
+export const CHAPTER_R = RING_R;
 
 let focusGraph = null;
 /** 用户手动拖过的节点位置（本次会话内保留，重建关系图时不丢）。 */
@@ -58,21 +64,8 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-/** 转盘上某个槽位当前的角度。 */
-function ringAngle(base, slot, count, offset, span) {
-  const n = Math.max(2, count);
-  const step = span / (n - 1);
-  return base + (slot - offset) * step;
-}
-
-/** 弧上的采样点（画转盘轨道、知识点外弧）。 */
-function arcPoints(base, span, radius, offset = 0, segments = 36) {
-  const pts = [];
-  for (let k = 0; k <= segments; k++) {
-    const a = base - span / 2 + (span * k) / segments;
-    pts.push({ x: Math.cos(a) * radius, y: Math.sin(a) * radius, z: 0 });
-  }
-  return pts;
+function easeOutCubic(a) {
+  return 1 - Math.pow(1 - clamp(a, 0, 1), 3);
 }
 
 function addNode(nodes, node) {
@@ -96,26 +89,18 @@ function addEdge(edges, map, a, b, label, kind) {
   map.set(key, e);
 }
 
-function addPointNode(nodes, edges, edgeMap, parent, point, ring, slot, groupSlot, groupCount, labelMax) {
-  const node = addNode(nodes, {
-    id: point.id,
-    entity: point,
-    kind: 'point',
-    level: 3,
-    label: trim(point.name, labelMax),
-    name: point.name,
-    x: parent.x,
-    y: parent.y,
-    z: parent.z,
-    r: 4.0,
-    chapterId: parent.id,
-    ring,
-    slot,
-    groupSlot,
-    groupCount
-  });
-  addEdge(edges, edgeMap, parent, node, '', 'hierarchy');
-  return node;
+/** 内环第 i 个节点的角度：从正上方开始顺时针排。 */
+function slotAngle(i, count, phase = 0) {
+  return -Math.PI / 2 + (i + phase) * (TAU / Math.max(1, count));
+}
+
+function placeOnRing(node, angle, radius) {
+  node.angle = angle;
+  node.radius = radius;
+  if (node.detached) return;
+  node.x = Math.cos(angle) * radius;
+  node.y = Math.sin(angle) * radius;
+  node.z = 0;
 }
 
 /** 世界坐标 -> 当前 focusRot 下的投影坐标。 */
@@ -168,10 +153,11 @@ export function moveFocusNode(node, dxScreen, dyScreen) {
   node.x += wx;
   node.y += wy;
   node.z += wz;
+  node.detached = true;
 
   // 别拖得太远，远离视野就不好找回来了。
   const dist = Math.hypot(node.x, node.y, node.z);
-  const limit = 560;
+  const limit = 520;
   if (dist > limit) {
     const k = limit / dist;
     node.x *= k;
@@ -188,122 +174,83 @@ export function moveFocusNode(node, dxScreen, dyScreen) {
   }
 }
 
-function projectedNodes(graph) {
-  return graph.nodes.map((n) => {
-    const p = projectFocusNode(n);
-    return { ...n, x: p.x, y: p.y, z: p.z, depth: p.depth };
-  });
-}
-
 /**
- * 刷新转盘位置：把连续旋转 offset 追到目标值，重算每个节点的坐标。
- * 渲染层每帧调用（dt 毫秒）。返回当前是否有动画在跑。
+ * 刷新布局：知识环的展开进度、章节/知识环的坐标。
+ * 渲染层每帧调用一次（dt 毫秒）；返回是否还有动画在跑。
  */
-export function updateTurnLayout(graph, dt = 16) {
-  if (!graph || !graph.turn) return false;
-  const t = graph.turn;
-  const k = 1 - Math.pow(0.0009, Math.min(64, Math.max(4, dt)) / 120);
-  t.left += (t.leftTarget - t.left) * k;
-  t.right += (t.rightTarget - t.right) * k;
-  if (Math.abs(t.leftTarget - t.left) < 0.001) t.left = t.leftTarget;
-  if (Math.abs(t.rightTarget - t.right) < 0.001) t.right = t.rightTarget;
-  const moving = t.left !== t.leftTarget || t.right !== t.rightTarget;
-
-  const leftCount = Math.max(1, graph.leftCount);
-  const rightCount = Math.max(1, graph.rightCount);
-  t.left = clamp(t.left, 0, Math.max(0, leftCount - 1));
-  t.right = clamp(t.right, 0, Math.max(0, rightCount - 1));
-
-  // 右侧被转到中轴的章节：它的知识点向外展开。
-  const sel = clamp(Math.round(t.right), 0, Math.max(0, rightCount - 1));
-  graph.selectedSlot = sel;
-  const arcAngle = ringAngle(0, sel, rightCount, t.right, TURN_R_SPAN);
-  graph.arcAngle = arcAngle;
-  graph.arcCenter = {
-    x: Math.cos(arcAngle) * POINT_RING_R,
-    y: Math.sin(arcAngle) * POINT_RING_R,
-    z: 0
-  };
+export function updateFocusLayout(graph, dt = 16) {
+  if (!graph) return false;
+  const k = 1 - Math.exp(-Math.max(1, Math.min(64, dt)) / 150);
+  let moving = false;
 
   for (const n of graph.nodes) {
-    if (n.ring === 'left') {
-      const a = ringAngle(Math.PI, n.slot, leftCount, t.left, TURN_L_SPAN);
-      n.angle = a;
-      n.spin = Math.abs(n.slot - t.left);
-      n.x = Math.cos(a) * TURN_L_RADIUS;
-      n.y = Math.sin(a) * TURN_L_RADIUS;
-      n.z = 0;
-    } else if (n.ring === 'right') {
-      const a = ringAngle(0, n.slot, rightCount, t.right, TURN_R_SPAN);
-      n.angle = a;
-      n.spin = Math.abs(n.slot - t.right);
-      n.x = Math.cos(a) * TURN_R_RADIUS;
-      n.y = Math.sin(a) * TURN_R_RADIUS;
-      n.z = 0;
-    } else if (n.ring === 'arc') {
-      // 只有当前选中章节的知识点在外弧上，其余收缩回章节节点并隐藏。
-      const isSel = n.groupSlot === sel;
-      n.show = isSel;
-      if (isSel) {
-        const count = Math.max(1, n.groupCount);
-        const off = (n.slot - (count - 1) / 2) * POINT_STEP;
-        const a = arcAngle + off;
-        n.angle = a;
-        n.spin = Math.abs(off);
-        n.x = Math.cos(a) * POINT_RING_R;
-        n.y = Math.sin(a) * POINT_RING_R;
+    if (n.ring === 'petal') {
+      const open = graph.openId === n.chapterId ? 1 : 0;
+      const prev = n.appear || 0;
+      n.appear = prev + (open - prev) * k;
+      if (Math.abs(open - n.appear) < 0.004) n.appear = open;
+      if (n.appear !== open) moving = true;
+      n.show = n.appear > 0.02;
+
+      const count = Math.max(1, n.petalCount || 1);
+      const parent = graph.byId.get(n.chapterId);
+      const angle = knowledgeAngle(parent ? parent.angle : 0, n.slot, count);
+      const radius = PETAL_RING_R;
+      const tx = Math.cos(angle) * radius;
+      const ty = Math.sin(angle) * radius;
+      const ease = easeOutCubic(n.appear);
+      const px = parent ? parent.x : 0;
+      const py = parent ? parent.y : 0;
+      if (!n.detached) {
+        n.x = px + (tx - px) * ease;
+        n.y = py + (ty - py) * ease;
         n.z = 0;
-      } else {
-        const parent = graph.byId.get(n.chapterId);
-        if (parent) {
-          n.x = parent.x;
-          n.y = parent.y;
-          n.z = parent.z;
-        }
+        n.angle = angle;
+        n.radius = radius * ease + RING_R * (1 - ease);
       }
+    } else if (n.ring === 'ring') {
+      n.show = true;
+    } else if (n.ring === 'outer') {
+      n.show = true;
     }
   }
   return moving;
 }
 
-/** 滚轮/点击让某一侧转盘转一格（dir=-1 向上一格）。 */
-export function spinTurn(side, dir) {
+/** 当前展开的章节节点 id；没有展开时返回 null。 */
+export function openChapterId() {
   const graph = getFocus();
-  if (!graph || !graph.turn) return null;
-  const count = side === 'left' ? graph.leftCount : graph.rightCount;
-  if (!count) return null;
-  if (side === 'left') {
-    graph.turn.leftTarget = clamp(Math.round(graph.turn.left) + dir, 0, count - 1);
-  } else {
-    graph.turn.rightTarget = clamp(Math.round(graph.turn.right) + dir, 0, count - 1);
-  }
-  const sel = clamp(Math.round(side === 'left' ? graph.turn.leftTarget : graph.turn.rightTarget), 0, count - 1);
-  const ring = side === 'left' ? graph.leftRing : graph.rightRing;
-  return ring[sel] || null;
+  return graph ? graph.openId : null;
 }
 
-/** 拖拽转盘后吸附到最近槽位。 */
-export function snapTurn(side) {
+/** 指定展开某一章（不改变选中态，交互层负责选中）。 */
+export function setOpenChapter(id) {
   const graph = getFocus();
-  if (!graph || !graph.turn) return;
-  if (side === 'left') {
-    graph.turn.leftTarget = clamp(Math.round(graph.turn.left), 0, Math.max(0, graph.leftCount - 1));
-  } else {
-    graph.turn.rightTarget = clamp(Math.round(graph.turn.right), 0, Math.max(0, graph.rightCount - 1));
+  if (!graph) return null;
+  if (graph.level !== 1) return null;
+  const target = graph.byId.get(id);
+  if (!target || target.ring !== 'ring') return null;
+  if (graph.openId === id) return target;
+  graph.openId = id;
+  graph.openAngle = target.angle;
+  graph.openSlot = target.slot;
+  for (const p of graph.nodes) {
+    if (p.ring === 'petal' && p.chapterId === id) p.appear = 0;
   }
+  return target;
 }
 
-/** 拖拽时连续旋转（offset 直接改）。 */
-export function dragTurn(side, deltaSlots) {
+/** 滚轮切换：dir=1 下一章，dir=-1 上一章。 */
+export function cycleOpenChapter(dir) {
   const graph = getFocus();
-  if (!graph || !graph.turn) return;
-  if (side === 'left') {
-    graph.turn.left = clamp(graph.turn.left + deltaSlots, 0, Math.max(0, graph.leftCount - 1));
-    graph.turn.leftTarget = graph.turn.left;
-  } else {
-    graph.turn.right = clamp(graph.turn.right + deltaSlots, 0, Math.max(0, graph.rightCount - 1));
-    graph.turn.rightTarget = graph.turn.right;
-  }
+  if (!graph || graph.level !== 1) return null;
+  const ring = graph.ringNodes;
+  if (!ring.length) return null;
+  const cur = Math.max(0, ring.findIndex((n) => n.id === graph.openId));
+  const next = ring[clamp(cur + (dir >= 0 ? 1 : -1), 0, ring.length - 1)];
+  if (!next) return null;
+  setOpenChapter(next.id);
+  return next;
 }
 
 /**
@@ -320,7 +267,6 @@ export function buildFocus(focusId) {
 
   const nodes = [];
   const edges = [];
-  const tracks = [];
   const edgeMap = new Map();
   const center = addNode(nodes, {
     id: entity.id,
@@ -332,65 +278,77 @@ export function buildFocus(focusId) {
     x: 0,
     y: 0,
     z: 0,
-    r: entity.level === 1 ? 12 : entity.level === 2 ? 8.6 : 6,
+    r: entity.level === 1 ? 13 : entity.level === 2 ? 9.2 : 6.4,
     ring: 'center'
   });
 
-  // 右侧转盘：课程 → 章节、章节 → 知识点、知识点 → 同章兄弟。
-  let rightEntities = [];
+  // 内环：课程 → 章节、章节 → 知识点、知识点 → 同章兄弟。
+  let ringEntities = [];
   if (entity.level === 1) {
-    rightEntities = chaptersOf(entity.id);
+    ringEntities = chaptersOf(entity.id);
   } else if (entity.level === 2) {
-    rightEntities = pointsOf(entity.id);
+    ringEntities = pointsOf(entity.id);
   } else {
     const chapter = getEntity(entity.parentId);
-    rightEntities = chapter ? pointsOf(chapter.id).filter((p) => p.id !== entity.id) : [];
+    ringEntities = chapter ? pointsOf(chapter.id).filter((p) => p.id !== entity.id) : [];
   }
 
-  const rightRing = [];
-  rightEntities.forEach((item, i) => {
+  const ringNodes = [];
+  ringEntities.forEach((item, i) => {
     const node = addNode(nodes, {
       id: item.id,
       entity: item,
       kind: entity.level === 1 ? 'chapter' : 'point',
       level: entity.level === 1 ? 2 : 3,
-      label: trim(item.name, entity.level === 1 ? 30 : 26),
+      label: trim(item.name, entity.level === 1 ? 30 : 20),
       name: item.name,
       x: 0,
       y: 0,
       z: 0,
-      r: entity.level === 1 ? 7.4 : 4.6,
-      ring: 'right',
+      r: entity.level === 1 ? 7.8 : 5,
+      ring: 'ring',
       slot: i,
-      spin: i
+      angle: slotAngle(i, Math.max(1, ringEntities.length))
     });
+    if (entity.level === 1) {
+      node.pointCount = pointsOf(item.id).length;
+    }
+    placeOnRing(node, node.angle, RING_R);
     addEdge(edges, edgeMap, center, node, '', 'hierarchy');
-    rightRing.push(node);
+    ringNodes.push(node);
   });
 
-  // 一级课程：每个章节的知识点都建出来，只有选中章节的在外弧展开。
+  // 课程层：把每一章的知识点都建出来，只有展开的那一章会显形。
   if (entity.level === 1) {
-    rightEntities.forEach((chapter, ci) => {
-      const parent = rightRing[ci];
+    ringEntities.forEach((chapter, ci) => {
+      const parent = ringNodes[ci];
       const pts = pointsOf(chapter.id);
       pts.forEach((point, j) => {
-        addPointNode(
-          nodes,
-          edges,
-          edgeMap,
-          parent,
-          point,
-          'arc',
-          j,
-          ci,
-          pts.length,
-          16
-        );
+        const node = addNode(nodes, {
+          id: point.id,
+          entity: point,
+          kind: 'point',
+          level: 3,
+          label: trim(point.name, 18),
+          name: point.name,
+          x: parent ? parent.x : 0,
+          y: parent ? parent.y : 0,
+          z: 0,
+          r: 5.6,
+          ring: 'petal',
+          slot: j,
+          chapterId: chapter.id,
+          petalCount: pts.length,
+          angle: parent ? parent.angle : 0,
+          appear: 0,
+          show: false
+        });
+        addEdge(edges, edgeMap, parent, node, '', 'hierarchy');
       });
     });
   }
 
-  // 左侧转盘：与当前图里可见实体有跨块关系的实体（外部课程/章节/知识点）。
+  // 外环：与当前图里可见条目有跨块关系的实体（外部课程/章节/知识点）。
   const visible = new Set(nodes.map((n) => n.id));
   const externals = new Map();
   const outline = getOutline();
@@ -402,17 +360,16 @@ export function buildFocus(focusId) {
     const node = addNode(nodes, {
       id: other.id,
       entity: other,
-      kind,
+      kind: 'external',
       level: other.level,
-      label: trim(other.name, 24),
+      label: trim(other.name, 22),
       name: other.name,
       x: 0,
       y: 0,
       z: 0,
-      r: kind === 'external' ? 3.8 : 4.2,
-      ring: 'left',
-      slot: 0,
-      spin: 0
+      r: 4.6,
+      ring: 'outer',
+      slot: externals.size
     });
     externals.set(otherId, node);
   };
@@ -446,19 +403,16 @@ export function buildFocus(focusId) {
     if (outside) addEdge(edges, edgeMap, center, outside, edge.label, 'course');
   }
 
-  const leftRing = [...externals.values()].sort((a, b) => a.id.localeCompare(b.id));
-  leftRing.forEach((node, i) => {
+  const outerNodes = [...externals.values()].sort((a, b) => a.id.localeCompare(b.id));
+  outerNodes.forEach((node, i) => {
     node.slot = i;
-    node.spin = i;
+    const angle = slotAngle(i, Math.max(1, outerNodes.length), 0.5);
+    node.angle = angle;
+    node.radius = OUTER_R;
+    placeOnRing(node, angle, OUTER_R);
   });
 
-  // 转盘轨道
-  tracks.push({ kind: 'arc', side: 'left', base: Math.PI, span: TURN_L_SPAN, radius: TURN_L_RADIUS, rgb: [120, 168, 236] });
-  tracks.push({ kind: 'arc', side: 'right', base: 0, span: TURN_R_SPAN, radius: TURN_R_RADIUS, rgb: [186, 132, 246] });
-  if (entity.level === 1) {
-    tracks.push({ kind: 'pointArc', rgb: [196, 156, 255] });
-  }
-
+  const openNode = entity.level === 1 && ringNodes.length ? ringNodes[0] : null;
   const graph = {
     focusId: entity.id,
     level: entity.level,
@@ -466,33 +420,42 @@ export function buildFocus(focusId) {
     center,
     nodes,
     edges,
-    tracks,
     byId: new Map(nodes.map((n) => [n.id, n])),
     origin: entity,
     path: pathOf(entity.id),
     born: performance.now(),
-    leftRing,
-    rightRing,
-    leftCount: leftRing.length,
-    rightCount: rightRing.length,
-    turn: {
-      left: Math.max(0, Math.floor((leftRing.length - 1) / 2)),
-      leftTarget: Math.max(0, Math.floor((leftRing.length - 1) / 2)),
-      right: Math.max(0, Math.floor((rightRing.length - 1) / 2)),
-      rightTarget: Math.max(0, Math.floor((rightRing.length - 1) / 2))
-    },
-    selectedSlot: Math.floor(rightRing.length / 2)
+    ringNodes,
+    outerNodes,
+    ringCount: ringNodes.length,
+    outerCount: outerNodes.length,
+    ringRadius: RING_R,
+    outerRadius: OUTER_R,
+    openId: openNode ? openNode.id : null,
+    openAngle: openNode ? openNode.angle : 0,
+    openSlot: openNode ? openNode.slot : 0
   };
+
   // 初始位置一次算好，避免第一帧全挤在原点。
-  updateTurnLayout(graph, 16);
+  updateFocusLayout(graph, 16);
+  // 展开的一章直接给定初始展开量，避免入场时先缩回再长出来。
+  if (graph.openId) {
+    for (const n of nodes) {
+      if (n.ring === 'petal' && n.chapterId === graph.openId) {
+        n.appear = 1;
+        n.show = true;
+      }
+    }
+  }
   for (const node of nodes) {
     const saved = manualPositions.get(positionKey(entity.id, node.id));
     if (saved) {
       node.x = saved.x;
       node.y = saved.y;
       node.z = saved.z;
+      node.detached = true;
     }
   }
+  updateFocusLayout(graph, 16);
   focusGraph = graph;
   ui.focusGraph = graph;
   return graph;
@@ -531,6 +494,7 @@ export function edgeAtFocus(x, y) {
   let best = null;
   let bd = 10;
   for (const e of graph.edges) {
+    if (e.pb && e.pb.show === false) continue;
     const a = worldToScreen(projectFocusNode(e.pa).x, projectFocusNode(e.pa).y);
     const b = worldToScreen(projectFocusNode(e.pb).x, projectFocusNode(e.pb).y);
     const d = distToSegment(x, y, a, b);
@@ -552,12 +516,31 @@ function distToSegment(px, py, a, b) {
   return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
 }
 
+/** 布局的目标位置（不依赖展开动画），用来取景，避免展开时画面乱跳。 */
+function layoutTargets(graph) {
+  const out = [];
+  for (const n of graph.nodes) {
+    if (n.ring === 'petal') {
+      const parent = graph.byId.get(n.chapterId);
+      const count = Math.max(1, n.petalCount || 1);
+      const angle = knowledgeAngle(parent ? parent.angle : 0, n.slot, count);
+      const r = PETAL_RING_R;
+      out.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r, z: 0 });
+    } else {
+      out.push({ x: n.x, y: n.y, z: n.z });
+    }
+  }
+  return out.map((p) => {
+    const q = projectPoint(p, ui.focusRot, DEPTH_R);
+    return { x: q.x, y: q.y };
+  });
+}
+
 /** 适配当前局部 3D 图（使用投影后的包围盒，面板留白由 camera 处理）。 */
 export function fitFocus(animate = true) {
   const graph = getFocus();
   if (!graph) return;
-  const pts = projectedNodes(graph);
-  fitFocusView(pts, animate);
+  fitFocusView(layoutTargets(graph), animate);
 }
 
 /** 从当前选择重画图（关联增删后调用）。 */
@@ -569,4 +552,5 @@ export function rebuildFocus() {
   return graph;
 }
 
-export { EXTERNAL_R, CHAPTER_R };
+// 兼容旧名：布局推进。
+export const updateTurnLayout = updateFocusLayout;

@@ -15,7 +15,7 @@ import { bindInteraction } from './interaction.js';
 import { bindActions, updateStats, refreshCategoryDatalist, closeAddModal, deleteSelected, saveEdit } from './actions.js';
 import { isEditing, hasEditChanges, onEditStateChange } from './ui/edit-form.js';
 import { bindPanel, updateDock, bindPanelChrome, openPanel, closePanel, selectNode } from './ui/panel.js';
-import { bindNavigation, syncNav, setPanelApi, enterSphere, applyShapeForUser } from './navigation.js';
+import { bindNavigation, syncNav, setPanelApi, enterSphere, applyShapeForUser, enterLocal } from './navigation.js';
 import { sceneVisuals, spherePuffState } from './hierarchy.js';
 import { projectFocusNode, buildFocus, fitFocus } from './focus.js';
 import { startIntroTransition } from './scene/transition.js';
@@ -575,4 +575,9 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', start, { once: true });
 } else {
   start();
+}
+
+// 开发期调试入口：自动化截图与手动排查局部图时，直接从控制台进/出某个条目。
+if (import.meta.env.DEV) {
+  window.__dsh = { enterLocal, ui, buildFocus, fitFocus, focus: () => ui.focusGraph, refreshOutline };
 }

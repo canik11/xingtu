@@ -7,6 +7,7 @@ import { temperature, cool } from './layout.js';
 import { tick } from './hierarchy.js';
 import { updateAmbient } from './scene/ambient.js';
 import { draw } from './scene/renderer.js';
+import { getFocus, updateFocusLayout } from './focus.js';
 
 let raf = 0;
 
@@ -30,6 +31,8 @@ export function startLoop(ctx, gpu = null) {
       simulateStep(data, data.edges, index.categoryMap, temperature.alpha);
       cool(dt);
     }
+    // 局部图的知识环展开/收起两套渲染共用，必须在这里推进，否则 WebGL 下不生长。
+    if (ui.level === 'local') updateFocusLayout(getFocus(), dt);
 
     tick(dt);
     if (gpu) {

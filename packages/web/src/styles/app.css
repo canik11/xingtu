@@ -2699,3 +2699,6 @@ body.doc-dragging .doc-text { cursor: grabbing; }
 .doc-text.is-rich,
 .note-text.is-rich { cursor: text; }
 
+/* 局部图：左侧形状栏会压住外环节点，进入局部图就收起。 */
+body[data-level="local"] .shape-bar { display: none; }
+

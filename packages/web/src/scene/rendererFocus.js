@@ -1,17 +1,22 @@
-// 局部 3D 关系图渲染：双转盘。
-// 中心节点不动，左右两侧各一条转盘轨道：左侧是外部关系，右侧是下级节点；
-// 右侧选中的节点再向外展开一层（章节 → 知识点）。沿用星图的发光星点。
+// 局部关系图渲染：星轨 · 知识环。
+// 中心是当前条目，一圈内环是它的直接下级，最外一圈是跨条目的外部关系。
+// 课程层选中章节时，这一章的知识点沿内环外侧的一圈铺开，其余章节只留计数。
 import { TAU, clamp, hashStr, mod } from '@starmap/core';
 import { cam, view, ui } from '../state.js';
 import { worldToScreen } from '../camera.js';
 import { drawSpace, drawVignette, drawGrain } from './space.js';
 import { drawAmbient } from './ambient.js';
-import { getFocus, projectFocusNode, updateTurnLayout } from '../focus.js';
+import { getFocus, projectFocusNode, RING_R, OUTER_R } from '../focus.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
 
 const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
+
+// 内环 / 知识环 / 外环各自的光色。
+const RING_RGB = [128, 178, 244];
+const PETAL_RGB = [198, 158, 255];
+const OUTER_RGB = [118, 162, 226];
 
 function bornScale(t) {
   const graph = getFocus();
@@ -23,22 +28,23 @@ function depthOf(n) {
   return projectFocusNode(n).depth;
 }
 
-/** 转盘边缘的节点逐渐淡出，远处的槽位不抢焦点。 */
-function spinFade(n) {
-  if (n.spin === undefined || n.ring === 'center') return 1;
-  return 1 - clamp((n.spin - 1.35) / 1.9, 0, 0.82);
+/** 知识环展开后，未展开章节里的知识点会收起来，标签同步淡出。 */
+function fadeOf(n) {
+  if (n.ring === 'petal') return clamp(n.appear || 0, 0, 1);
+  return 1;
 }
 
 function isSelected(n) {
-  if (ui.selection === n.id) return true;
-  const graph = getFocus();
-  if (!graph || !graph.rightRing) return false;
-  if (n.ring === 'right') return n.slot === graph.selectedSlot;
-  return false;
+  return ui.selection === n.id;
 }
 
 function isHovered(n) {
   return ui.hover && ui.hover.id === n.id;
+}
+
+/** 标签放在节点外侧还是内侧：左半圈向左长，右半圈向右长，永远不会横穿中心。 */
+function sideOf(n) {
+  return Math.cos(n.angle ?? 0) >= 0 ? 1 : -1;
 }
 
 function dimOf(n) {
@@ -68,6 +74,11 @@ function drawOrder(graph) {
   return [...graph.nodes].sort((a, b) => depthOf(a) - depthOf(b));
 }
 
+function projectRadius(radius, angle) {
+  const p = projectFocusNode({ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, z: 0 });
+  return worldToScreen(p.x, p.y);
+}
+
 /** 主绘制：背景与粒子都沿用原星空。 */
 export function drawFocus(ctx, t, dt) {
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
@@ -79,9 +90,8 @@ export function drawFocus(ctx, t, dt) {
 
   const graph = getFocus();
   if (!graph) return;
-  updateTurnLayout(graph, dt || 16);
 
-  drawTracks(ctx, graph);
+  drawStructures(ctx, graph, t);
   drawEdges(ctx, t, graph);
   const ordered = drawOrder(graph);
   drawHalos(ctx, t, graph, ordered);
@@ -92,70 +102,92 @@ export function drawFocus(ctx, t, dt) {
   drawGrain(ctx);
 }
 
-/** 转盘轨道：左右两条弧 + 选中章节外侧的知识点弧。 */
-function drawTracks(ctx, graph) {
-  if (!graph.tracks || !graph.tracks.length) return;
+/**
+ * 结构层：两条同心轨道 + 内环刻度 + 展开章节的知识环弧线。
+ * 这些线只负责让人看清结构，亮度压得很低，不抢节点的光。
+ */
+function drawStructures(ctx, graph, t) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  for (const track of graph.tracks) {
-    if (track.kind !== 'arc' && track.kind !== 'pointArc') continue;
-    let pts;
-    if (track.kind === 'pointArc') {
-      const count = pointCountOfSelected(graph);
-      if (!count) continue;
-      const half = ((count - 1) / 2) * 0.135 + 0.14;
-      pts = [];
-      const segs = 40;
-      for (let k = 0; k <= segs; k++) {
-        const a = graph.arcAngle - half + (2 * half * k) / segs;
-        pts.push({ x: Math.cos(a) * 500, y: Math.sin(a) * 500, z: 0 });
+  const age = bornScale(t);
+
+  // 内环：细线 + 每个章节位置上的一对刻度。
+  const ringPts = [];
+  for (let k = 0; k <= 72; k++) ringPts.push(projectRadius(RING_R, (k / 72) * TAU));
+  ctx.strokeStyle = rgba(RING_RGB, 0.07 * age);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2, 7]);
+  tracePath(ctx, ringPts);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 外环：只在真的存在外部关系时出现。
+  if (graph.outerCount) {
+    const outerPts = [];
+    for (let k = 0; k <= 84; k++) outerPts.push(projectRadius(OUTER_R, (k / 84) * TAU));
+    ctx.strokeStyle = rgba(OUTER_RGB, 0.05 * age);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([1.5, 9]);
+    tracePath(ctx, outerPts);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 内环刻度：章节所在角度画一对短径向刻线。
+  for (const n of graph.ringNodes || []) {
+    const a = n.angle ?? 0;
+    const inner = projectRadius(RING_R - 7, a);
+    const outer = projectRadius(RING_R + 7, a);
+    const dim = clamp(dimOf(n) * age, 0, 1);
+    ctx.strokeStyle = rgba(n.kind === 'chapter' ? PETAL_RGB : RING_RGB, 0.16 * dim);
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(inner.x, inner.y);
+    ctx.lineTo(outer.x, outer.y);
+    ctx.stroke();
+  }
+
+  // 知识环：展开的那一章，它的知识点沿内环外侧的一圈铺开。
+  const open = graph.openId ? graph.byId.get(graph.openId) : null;
+  if (open) {
+    const pts = graph.nodes.filter((n) => n.ring === 'petal' && n.chapterId === open.id);
+    const grown = pts.reduce((m, n) => Math.max(m, n.appear || 0), 0);
+    if (grown > 0.02) {
+      const ringR = RING_R + 100;
+      const scored = pts.filter((n) => typeof n.angle === 'number');
+      const arc = [];
+      if (scored.length) {
+        const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
+        const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
+        for (let k = 0; k <= 64; k++) arc.push(projectRadius(ringR, a0 + ((a1 - a0) * k) / 64));
+        ctx.strokeStyle = rgba(PETAL_RGB, 0.11 * grown * age);
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 6]);
+        tracePath(ctx, arc);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
-    } else {
-      pts = [];
-      const segs = 48;
-      for (let k = 0; k <= segs; k++) {
-        const a = track.base - track.span / 2 + (track.span * k) / segs;
-        pts.push({ x: Math.cos(a) * track.radius, y: Math.sin(a) * track.radius, z: 0 });
+      for (const p of pts) {
+        if (typeof p.angle !== 'number') continue;
+        const a0 = projectRadius(ringR - 5, p.angle);
+        const a1 = projectRadius(ringR + 5, p.angle);
+        ctx.strokeStyle = rgba(PETAL_RGB, 0.1 * grown * age);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(a0.x, a0.y);
+        ctx.lineTo(a1.x, a1.y);
+        ctx.stroke();
       }
-    }
-    const screen = pts.map((q) => {
-      const p = projectFocusNode(q);
-      return worldToScreen(p.x, p.y);
-    });
-    // 分段画，端点处淡出，避免弧线断得太生硬。
-    const total = screen.length - 1;
-    for (let i = 0; i < total; i++) {
-      const k = i / total;
-      const edge = Math.min(1, 1 - Math.abs(k * 2 - 1));
-      const a = (track.kind === 'pointArc' ? 0.4 : 0.22) * edge;
-      ctx.strokeStyle = rgba(track.rgb, a);
-      ctx.lineWidth = track.kind === 'pointArc' ? 1.1 : 1.4;
-      ctx.beginPath();
-      ctx.moveTo(screen[i].x, screen[i].y);
-      ctx.lineTo(screen[i + 1].x, screen[i + 1].y);
-      ctx.stroke();
-    }
-    if (track.kind !== 'pointArc') {
-      ctx.shadowColor = rgba(track.rgb, 0.4);
-      ctx.shadowBlur = 10;
-      ctx.strokeStyle = rgba(track.rgb, 0.12);
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(screen[0].x, screen[0].y);
-      for (let i = 1; i < screen.length; i++) ctx.lineTo(screen[i].x, screen[i].y);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
     }
   }
   ctx.restore();
 }
 
-function pointCountOfSelected(graph) {
-  let count = 0;
-  for (const n of graph.nodes) {
-    if (n.ring === 'arc' && n.groupSlot === graph.selectedSlot) count = Math.max(count, n.groupCount);
-  }
-  return count;
+function tracePath(ctx, pts) {
+  if (!pts.length) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
 }
 
 function drawEdges(ctx, t, graph) {
@@ -171,6 +203,7 @@ function drawEdges(ctx, t, graph) {
   }
 
   for (const e of graph.edges) {
+    if (e.pb && e.pb.show === false && e.pa.ring === 'petal') continue;
     const pa = screenPos(e.pa);
     const pb = screenPos(e.pb);
     if (!onScreen(pa) && !onScreen(pb)) continue;
@@ -182,37 +215,42 @@ function drawEdges(ctx, t, graph) {
       (ui.hover && (ui.hover.id === e.a || ui.hover.id === e.b));
     // 外部关系线只在选中 / 悬停时出现，平时保持画面干净。
     if (externalEdge && !active) continue;
-    // 知识点只在所属章节转到中轴时露出来。
-    if (e.kind === 'hierarchy' && e.pb.ring === 'arc' && !e.pb.show) continue;
 
+    const petal = e.pa.ring === 'petal' || e.pb.ring === 'petal';
     let alpha;
     if (externalEdge) {
       alpha = active ? 0.56 : 0.12;
+    } else if (petal) {
+      const node = e.pa.ring === 'petal' ? e.pa : e.pb;
+      alpha = (active ? 0.3 : 0.08) * clamp(node.appear || 0, 0, 1);
     } else if (graph.level === 1) {
-      // 课程层：中心到章节的细线，选中章节更亮。
-      const chapter = e.pb.ring === 'right' ? e.pb : e.pa.ring === 'right' ? e.pa : null;
-      const sel = chapter && chapter.slot === graph.selectedSlot;
-      alpha = sel ? 0.34 : 0.1;
+      // 中心 → 章节：选中那一章更亮，其余保持一根能看出结构的细线。
+      const chapter = e.pb.ring === 'ring' ? e.pb : e.pa.ring === 'ring' ? e.pa : null;
+      const sel = chapter && chapter.id === graph.openId;
+      alpha = sel ? 0.26 : 0.1;
     } else {
       alpha = active ? 0.5 : 0.2;
     }
+    if (alpha <= 0.004) continue;
     const edgeDepth = Math.max(projectFocusNode(e.pa).depth, projectFocusNode(e.pb).depth);
     alpha *= 0.45 + edgeDepth * 0.55;
     if (ui.searchTerm) alpha *= 0.3;
     alpha *= scaledAppearance().edgeBrightness;
     const goldEdge = edgeIsMastered(e.pa.entity, e.pb.entity);
     const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-
+    const rgb = petal ? PETAL_RGB : edgeRgb;
     const dashed = e.pa.kind === 'external' || e.pb.kind === 'external';
-    ctx.strokeStyle = rgba(edgeRgb, clamp(alpha * 0.24, 0, 0.3));
-    ctx.lineWidth = active ? 8 : 6;
-    ctx.setLineDash(dashed ? [9, 7] : []);
-    ctx.beginPath();
-    ctx.moveTo(pa.x, pa.y);
-    ctx.lineTo(pb.x, pb.y);
-    ctx.stroke();
+    if (!petal) {
+      ctx.strokeStyle = rgba(rgb, clamp(alpha * 0.24, 0, 0.3));
+      ctx.lineWidth = active ? 8 : 6;
+      ctx.setLineDash(dashed ? [9, 7] : []);
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.stroke();
+    }
 
-    ctx.strokeStyle = rgba(edgeRgb, clamp(alpha * 1.05, 0, 0.78));
+    ctx.strokeStyle = rgba(rgb, clamp(alpha * 1.05, 0, 0.78));
     ctx.lineWidth = active ? 1.5 : 0.95;
     ctx.setLineDash(dashed ? [9, 7] : e.kind === 'topic' ? [5, 4] : []);
     ctx.beginPath();
@@ -221,21 +259,25 @@ function drawEdges(ctx, t, graph) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (active) {
+    if (active && !petal) {
       const seed = hashStr(e.a + e.b) % 1000;
       const p = mod(t * 0.00022 + seed / 1000, 1);
-      drawPulse(ctx, pa.x, pa.y, pb.x, pb.y, p, 0.6, edgeRgb);
+      drawPulse(ctx, pa.x, pa.y, pb.x, pb.y, p, 0.6, rgb);
     }
   }
   ctx.restore();
 
-  // 关系标签：只画当前选中或悬停的边，避免局部图被文字淹没。
-  const labelEdge = hoverEdge || (ui.selection ? graph.edges.find((e) => e.a === ui.selection || e.b === ui.selection) : null);
+  // 关系标签：只画悬停边，或选中了非中心节点时才显示，避免默认铺满画面。
+  const labelEdge = hoverEdge ||
+    (ui.selection && ui.selection !== graph.center.id
+      ? graph.edges.find((e) => e.a === ui.selection || e.b === ui.selection)
+      : null);
   if (labelEdge && labelEdge.label) {
     const pa = screenPos(labelEdge.pa);
     const pb = screenPos(labelEdge.pb);
-    const mx = (pa.x + pb.x) / 2;
-    const my = (pa.y + pb.y) / 2 - 8;
+    const s = 0.72;
+    const mx = pa.x + (pb.x - pa.x) * s;
+    const my = pa.y + (pb.y - pa.y) * s - 8;
     ctx.save();
     ctx.font = `400 11px ${FONT}`;
     ctx.textAlign = 'center';
@@ -256,17 +298,19 @@ function drawHalos(ctx, t, graph, ordered) {
   ctx.globalCompositeOperation = 'lighter';
   for (const n of ordered) {
     if (n.show === false) continue;
+    const fade = fadeOf(n);
+    if (fade <= 0.01) continue;
     const p = screenPos(n);
     if (!onScreen(p)) continue;
     const selected = isSelected(n) || isHovered(n);
-    const dim = dimOf(n) * spinFade(n);
+    const dim = dimOf(n) * fade * age;
     const r = radiusOf(n);
     const rgb = masteryRgb(n.entity);
     const halo = r * (selected ? 4.6 : n.kind === 'point' ? 2.8 : 3.4);
     const g = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, halo);
-    g.addColorStop(0, rgba(rgb, 0.26 * dim * age));
-    g.addColorStop(0.38, rgba(rgb, 0.12 * dim * age));
-    g.addColorStop(0.72, rgba(rgb, 0.04 * dim * age));
+    g.addColorStop(0, rgba(rgb, 0.26 * dim));
+    g.addColorStop(0.38, rgba(rgb, 0.12 * dim));
+    g.addColorStop(0.72, rgba(rgb, 0.04 * dim));
     g.addColorStop(1, rgba(rgb, 0));
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -286,7 +330,7 @@ function drawHalos(ctx, t, graph, ordered) {
       ctx.stroke();
     } else if (n.kind !== 'point') {
       // 知识点不叠星芒，只留光晕，避免密集时糊成一团。
-      drawIdleFlare(ctx, p.x, p.y, r, n.id, t, rgb, dim * age);
+      drawIdleFlare(ctx, p.x, p.y, r, n.id, t, rgb, dim);
     }
   }
   ctx.restore();
@@ -296,9 +340,11 @@ function drawCores(ctx, t, graph, ordered) {
   const age = bornScale(t);
   for (const n of ordered) {
     if (n.show === false) continue;
+    const fade = fadeOf(n);
+    if (fade <= 0.01) continue;
     const p = screenPos(n);
     if (!onScreen(p)) continue;
-    const dim = dimOf(n) * spinFade(n) * age;
+    const dim = dimOf(n) * fade * age;
     const r = radiusOf(n);
     const selected = isSelected(n);
     const rgb = masteryRgb(n.entity);
@@ -323,49 +369,127 @@ function drawCores(ctx, t, graph, ordered) {
   }
 }
 
+/**
+ * 标签：中心固定在下方的标题位，内环与外环的标签一律朝外长。
+ * 左半圈右对齐、右半圈左对齐，这样圆环上的字不会互相横穿。
+ */
 function drawLabels(ctx, t, graph, ordered) {
   ctx.save();
-  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const age = bornScale(t);
   const placed = [];
+  // 中心标题先占位，其它标签绕开它。
+  const center = graph.center;
+  const cp = screenPos(center);
+  const centerSize = 14.5;
+  ctx.font = `600 ${centerSize}px ${FONT}`;
+  ctx.textAlign = 'center';
+  const cw = ctx.measureText(center.label).width;
+  const cy = cp.y + radiusOf(center) + 20;
+  placed.push({ x: cp.x - cw / 2, y: cy - centerSize / 2, w: cw, h: centerSize + 4 });
+  ctx.shadowColor = 'rgba(3,8,18,.9)';
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = 'rgba(3,8,18,.75)';
+  ctx.lineWidth = 3;
+  ctx.strokeText(center.label, cp.x, cy);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = rgba(masteryRgb(center.entity), 0.98 * age);
+  ctx.fillText(center.label, cp.x, cy);
+
   for (const n of ordered) {
+    if (n.id === center.id) continue;
     if (n.show === false) continue;
+    const fade = fadeOf(n);
+    if (fade <= 0.04) continue;
     const p = screenPos(n);
-    if (!onScreen(p, 40)) continue;
-    const depth = depthOf(n);
-    const selected = isSelected(n) || isHovered(n);
+    if (!onScreen(p, 60)) continue;
     const external = n.kind === 'external';
-    if (depth < 0.16 && !selected && !external) continue;
-    // 课程总图只展开当前章节的知识点名字，其余缩回点里。
-    if (n.ring === 'arc' && !n.show && !selected) continue;
-    const dim = dimOf(n) * spinFade(n) * age * (external ? 0.92 : 1);
-    const size = external
-      ? 9.8
-      : (n.kind === 'course' ? Math.max(12, Math.min(18, 14 * cam.scale)) : n.kind === 'chapter' ? 10.8 : 10.2) *
-        (0.86 + depth * 0.22);
-    const placeAbove = external && p.y > view.h * 0.72;
-    let y = placeAbove ? p.y - radiusOf(n) - 12 : p.y + radiusOf(n) + (n.kind === 'course' ? 16 : 11);
-    ctx.font = `${n.kind === 'course' ? 600 : 400} ${size}px ${FONT}`;
-    const w = ctx.measureText(n.label).width;
-    const labelX = external
-      ? Math.max(w / 2 + 7, Math.min(view.w - w / 2 - 7, p.x))
-      : p.x;
-    if (n.kind === 'course' || n.kind === 'chapter' || external || n.ring === 'arc' || (n.kind === 'point' && graph.level === 2)) {
-      let guard = 0;
-      while (guard++ < 9 && placed.some((r) => Math.abs((r.y + r.h / 2) - y) < r.h + 3 && Math.abs((r.x + r.w / 2) - labelX) < (r.w + w) / 2)) {
-        y += size + 3;
+    const chapter = n.kind === 'chapter';
+    const point = n.kind === 'point';
+    const selected = isSelected(n) || isHovered(n);
+    const dim = dimOf(n) * fade * age;
+    if (dim < 0.05) continue;
+    const rad = radiusOf(n);
+    const petal = n.ring === 'petal';
+    const angle = n.angle ?? 0;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const radial = Math.abs(cosA) > 0.42;
+    const side = petal
+      ? radial
+        ? cosA >= 0
+          ? 1
+          : -1
+        : 0
+      : external
+        ? cosA >= 0
+          ? 1
+          : -1
+        : chapter || point
+          ? sideOf(n)
+          : 1;
+    const align = side > 0 ? 'left' : side < 0 ? 'right' : 'center';
+    const size = external ? 9.8 : chapter ? 11.4 : petal ? 9.8 : 10.2;
+    const font = `${selected || chapter ? 600 : 400} ${size}px ${FONT}`;
+    ctx.font = font;
+    // 知识点名普遍很长：沿环排开时统一截断，保证相邻两个不打架。
+    let text = n.label;
+    if (petal && text.length > 10) text = `${text.slice(0, 9)}…`;
+    const w = ctx.measureText(text).width;
+    let x;
+    let y;
+    if (petal) {
+      if (side !== 0) {
+        x = side > 0 ? p.x + rad + 9 : p.x - rad - 9;
+        y = p.y + sinA * (rad + 12);
+      } else {
+        x = p.x;
+        // 顶部/底部的点：字压在点的外侧，并让相邻两个上下错开，免得横排互相压。
+        y = p.y + (sinA < 0 ? -(rad + 13) : rad + 13) + (n.slot % 2 ? 13 : -13);
       }
-      placed.push({ x: labelX - w / 2, y: y - size / 2, w, h: size + 2 });
+    } else if (external) {
+      x = p.x + cosA * (rad + 10);
+      y = p.y + Math.sin(angle) * (rad + 10);
+    } else {
+      x = side >= 0 ? p.x + rad + 9 : p.x - rad - 9;
+      y = p.y;
     }
+
+    // 副行：未展开的章节顺便给出知识点数量，省得点进去才知道一章有多少内容。
+    const showMeta = chapter && graph.openId !== n.id && n.pointCount > 0;
+    const meta = showMeta ? `${n.pointCount} 个知识点` : '';
+
+    const boxX = side > 0 ? x : side < 0 ? x - w : x - w / 2;
+    let guard = 0;
+    while (
+      guard++ < 8 &&
+      placed.some(
+        (r) =>
+          boxX < r.x + r.w + 4 &&
+          boxX + w > r.x - 4 &&
+          y - size / 2 < r.y + r.h + 3 &&
+          y + size / 2 + (showMeta ? 12 : 0) > r.y - 3
+      )
+    ) {
+      y += size + 3;
+    }
+    placed.push({ x: boxX, y: y - size / 2, w, h: size + (showMeta ? 13 : 2) });
+
+    ctx.textAlign = align;
     ctx.shadowColor = 'rgba(3,8,18,.9)';
     ctx.shadowBlur = 7;
-    ctx.lineWidth = 3;
     ctx.strokeStyle = `rgba(3,8,18,${0.72 * dim})`;
-    ctx.strokeText(n.label, labelX, y);
+    ctx.lineWidth = 3;
+    ctx.strokeText(text, x, y);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = rgba(masteryRgb(n.entity), (selected ? 0.98 : external ? 0.62 : 0.78) * dim);
-    ctx.fillText(n.label, labelX, y);
+    ctx.fillStyle = rgba(masteryRgb(n.entity), (selected ? 0.98 : external ? 0.66 : 0.8) * dim);
+    ctx.fillText(text, x, y);
+
+    if (showMeta) {
+      ctx.font = `400 9px ${FONT}`;
+      ctx.fillStyle = `rgba(150,172,204,${0.62 * dim})`;
+      ctx.fillText(meta, x, y + 12);
+    }
   }
   ctx.restore();
 }
