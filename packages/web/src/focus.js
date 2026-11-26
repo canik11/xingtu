@@ -1,5 +1,6 @@
 // 局部关系图：星轨 · 知识环。
-// 层级是同心圆：中心是当前条目，内环是它的直接下级，外环是跟它有跨块关系的外部条目。
+// 层级是同心圆：中心是当前条目，最里侧小环是跨块关系的外部条目（虚线），
+// 中间环是它的直接下级（章节），最外圈是展开章节的知识点。
 // 课程层的内环章节可以展开——选中的那一章把知识点沿内环外侧的一整圈铺开，
 // 其余章节只保留一颗节点和一个知识点计数，结构一眼读完，不用来回转动。
 import { cam, ui } from './state.js';
@@ -18,10 +19,14 @@ import { projectPoint } from './hierarchy.js';
 const TAU = Math.PI * 2;
 // 透视相机深度：拉近一点，让轨道前后两端的近大远小更明显。
 const DEPTH_R = 720;
-// 内环：章节 / 知识点 / 同章兄弟。
-export const RING_R = 232;
-// 知识环：选中章节的知识点沿内环外侧的一整圈铺开（放得下十几二十个，也不会互相压）。
-export const PETAL_RING_R = RING_R + 100;
+// 三层同心轨道由内到外：外部关系（虚线）→ 章节（转盘）→ 知识点（最外圈）。
+// 外部关系是"旁支"，放在最小环上；章节是主干，占中间；知识点最多，铺在最外圈，
+// 这样知识点有足够的周长，标签也能朝外散开。
+export const RING_R = 340;
+// 知识环：选中章节的知识点沿最外的一整圈铺开（十几二十个也放得下，不会互相压）。
+export const PETAL_RING_R = 500;
+// 外部关系环：虚线节点，放在最里侧的一小圈上。
+export const OUTER_R = 210;
 // 三层轨道分别落在不同的空间平面上：内环微微后仰、知识环反向倾斜、外环立得最直。
 // 拖动旋转时三者会互相穿插，局部图才有真正的纵深，而不是一张平面上的几个圆。
 // 三层轨道各占一个方向明显不同的空间平面：除了绕 X 的俯仰，还各自带一个绕 Y 的偏航，
@@ -30,7 +35,7 @@ export const RING_TILT = 0.85;
 export const RING_SPIN = 0;
 export const PETAL_TILT = -0.32;
 export const PETAL_SPIN = 0.55;
-export const OUTER_TILT = 1.2;
+export const OUTER_TILT = 0.95;
 export const OUTER_SPIN = -0.4;
 
 /** 斜轨道面上的世界坐标：半径 radius、角度 angle；tilt 绕 X 俯仰，spin 绕 Y 偏航。 */
@@ -59,8 +64,6 @@ function knowledgeAngle(parentAngle, slot, count) {
   if (total === 1) return parentAngle ?? 0;
   return (parentAngle ?? 0) + (slot / total) * TAU;
 }
-// 外环：跨条目的外部关系。
-export const OUTER_R = 480;
 
 // 兼容旧导出名（外部若还有引用不至于报错）。
 export const EXTERNAL_R = OUTER_R;

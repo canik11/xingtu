@@ -608,15 +608,17 @@ class WebGLScene {
         (ui.hover && (ui.hover.id === e.a || ui.hover.id === e.b));
       if (externalEdge && !active) continue;
       let alpha;
-      if (petalNode) alpha = (active ? 0.3 : 0.08) * appear;
+      if (petalNode) alpha = (active ? 0.4 : 0.12) * appear;
       else if (graph.level === 1) {
         // 中心 → 章节：展开的那一章更亮，其余保持一根能看出结构的细线。
         const chapter = e.pb.ring === 'ring' ? e.pb : e.pa.ring === 'ring' ? e.pa : null;
-        alpha = chapter && chapter.id === graph.openId ? 0.26 : 0.1;
+        alpha = chapter && chapter.id === graph.openId ? 0.34 : 0.14;
       } else {
-        alpha = active ? 0.5 : 0.2;
+        alpha = active ? 0.55 : 0.26;
       }
       if (alpha <= 0.004) continue;
+      // 选中某个节点时，与它无关的连线一起压暗，让"和它相关的都亮"更明确。
+      if (ui.selection && ui.selection !== graph.center.id && !active) alpha *= 0.45;
       const edgeDepth = Math.max(depths.get(e.pa.id) || 0, depths.get(e.pb.id) || 0);
       alpha *= 0.45 + edgeDepth * 0.55;
       alpha = clamp(alpha * style.edgeBrightness, 0, 0.7);
@@ -670,7 +672,12 @@ class WebGLScene {
       const selected = n.id === ui.selection || n.id === hover;
       const external = n.kind === 'external';
       let dim = (0.42 + depth * 0.58) * age * appear;
-      if (ui.selection && n.id !== ui.selection) dim *= adjacency.has(n.id) ? 0.78 : 0.42;
+      // 选中某节点后：它自己最亮，直接相关的保持原亮度，其余明显压暗。
+      // 选中中心课程时不压暗任何节点——整张局部图都是这门课的内容，本身就是"相关的"。
+      if (ui.selection) {
+        if (n.id === ui.selection) dim = Math.min(1, dim * 1.25);
+        else if (ui.selection !== graph.center.id) dim *= adjacency.has(n.id) ? 1.08 : 0.32;
+      }
       const rgb = masteryRgb(n.entity);
       this.drawNode(n.id, p.x, p.y, rad, depth, clamp(dim, 0, 1), selected, n.id === hover, rgb, 1, n.kind === 'point', false, t, style.nodeBrightness, compact ? 0.7 : 1, style.nodeStarSize);
       this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);

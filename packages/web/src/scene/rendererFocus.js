@@ -49,15 +49,18 @@ function sideOf(n) {
 
 function dimOf(n) {
   const depthFade = 0.42 + depthOf(n) * 0.58;
-  if (!ui.selection || ui.selection === n.id) return depthFade;
+  if (!ui.selection) return depthFade;
+  if (ui.selection === n.id) return Math.min(1, depthFade * 1.25);
   const graph = getFocus();
   if (!graph) return depthFade;
+  // 选中中心课程时不压暗任何节点：整张局部图都是这门课的内容。
+  if (ui.selection === graph.center.id) return depthFade;
   for (const e of graph.edges) {
     if ((e.a === ui.selection && e.b === n.id) || (e.b === ui.selection && e.a === n.id)) {
-      return 0.78 * depthFade;
+      return Math.min(1, depthFade * 1.08);
     }
   }
-  return 0.4 * depthFade;
+  return 0.32 * depthFade;
 }
 
 function screenPos(n) {
@@ -223,16 +226,18 @@ function drawEdges(ctx, t, graph) {
       alpha = active ? 0.56 : 0.12;
     } else if (petal) {
       const node = e.pa.ring === 'petal' ? e.pa : e.pb;
-      alpha = (active ? 0.3 : 0.08) * clamp(node.appear || 0, 0, 1);
+      alpha = (active ? 0.4 : 0.12) * clamp(node.appear || 0, 0, 1);
     } else if (graph.level === 1) {
       // 中心 → 章节：选中那一章更亮，其余保持一根能看出结构的细线。
       const chapter = e.pb.ring === 'ring' ? e.pb : e.pa.ring === 'ring' ? e.pa : null;
       const sel = chapter && chapter.id === graph.openId;
-      alpha = sel ? 0.26 : 0.1;
+      alpha = sel ? 0.34 : 0.14;
     } else {
-      alpha = active ? 0.5 : 0.2;
+      alpha = active ? 0.55 : 0.26;
     }
     if (alpha <= 0.004) continue;
+    // 选中某个节点时，与它无关的连线一起压暗。
+    if (ui.selection && ui.selection !== graph.center.id && !active) alpha *= 0.45;
     const edgeDepth = Math.max(projectFocusNode(e.pa).depth, projectFocusNode(e.pb).depth);
     alpha *= 0.45 + edgeDepth * 0.55;
     if (ui.searchTerm) alpha *= 0.3;
