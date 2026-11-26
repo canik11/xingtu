@@ -419,6 +419,8 @@ class WebGLScene {
   }
 
   drawGraph3D(t, dt) {
+    // 从局部图退回课程层时，局部图的结构层要一起清掉，否则三个环的轮廓会残留。
+    if (this.focusStruct) this.focusStruct.clear();
     const visuals = sceneVisuals();
     if (!visuals.length) {
       this.edgeGlow.clear();
@@ -703,6 +705,8 @@ class WebGLScene {
   drawLocalStructures(graph, age) {
     const g = this.localStruct();
     g.clear();
+    // 轮廓线和关系线共用设置里的「关系线亮度」，不另开一套参数。
+    const bright = scaledAppearance().edgeBrightness;
     const proj = (radius, angle, tilt, spin = 0) => focusOrbitScreen(radius, angle, tilt, spin);
     const strokeArc = (radius, a0, a1, steps, color, alpha, width = 1, tilt = RING_TILT, spin = 0) => {
       const p0 = proj(radius, a0, tilt, spin);
@@ -715,10 +719,10 @@ class WebGLScene {
     };
 
     // 内环：整圈极淡的轨道线，让人一眼看到「所有章节都在这条环上」。
-    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.12 * age, 1, RING_TILT, RING_SPIN);
+    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.12 * age * bright, 1, RING_TILT, RING_SPIN);
     // 外环：只有真的存在跨条目关系时才出现。
     if (graph.outerCount) {
-      strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.075 * age, 1, OUTER_TILT, OUTER_SPIN);
+      strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.075 * age * bright, 1, OUTER_TILT, OUTER_SPIN);
     }
 
     // 内环刻度：每个下级节点所在角度画一小段径向刻线。
@@ -729,7 +733,7 @@ class WebGLScene {
       g.moveTo(p1.x, p1.y).lineTo(p2.x, p2.y).stroke({
         width: 1.1,
         color: n.kind === 'chapter' ? 0xc69eff : 0x80b2f4,
-        alpha: 0.26 * age
+        alpha: 0.26 * age * bright
       });
     }
 
@@ -744,7 +748,7 @@ class WebGLScene {
         if (scored.length) {
           const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
           const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
-          strokeArc(ringR, a0, a1, Math.max(8, Math.ceil((scored.length + 2) * 9)), 0xc69eff, 0.22 * grown * age, 1, PETAL_TILT, PETAL_SPIN);
+          strokeArc(ringR, a0, a1, Math.max(8, Math.ceil((scored.length + 2) * 9)), 0xc69eff, 0.22 * grown * age * bright, 1, PETAL_TILT, PETAL_SPIN);
         }
         for (const n of petals) {
           const a = n.angle;
@@ -754,7 +758,7 @@ class WebGLScene {
           g.moveTo(p0.x, p0.y).lineTo(p1.x, p1.y).stroke({
             width: 1,
             color: 0xc69eff,
-            alpha: 0.16 * grown * age
+            alpha: 0.16 * grown * age * bright
           });
         }
       }

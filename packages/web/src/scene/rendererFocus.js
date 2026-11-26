@@ -109,11 +109,13 @@ function drawStructures(ctx, graph, t) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const age = bornScale(t);
+  // 轮廓线和关系线共用设置里的「关系线亮度」，不另开一套参数。
+  const bright = scaledAppearance().edgeBrightness;
 
   // 内环：细线 + 每个章节位置上的一对刻度。
   const ringPts = [];
   for (let k = 0; k <= 72; k++) ringPts.push(projectRadius(RING_R, (k / 72) * TAU, RING_TILT, RING_SPIN));
-  ctx.strokeStyle = rgba(RING_RGB, 0.13 * age);
+  ctx.strokeStyle = rgba(RING_RGB, 0.13 * age * bright);
   ctx.lineWidth = 1;
   ctx.setLineDash([2, 7]);
   tracePath(ctx, ringPts);
@@ -124,7 +126,7 @@ function drawStructures(ctx, graph, t) {
   if (graph.outerCount) {
     const outerPts = [];
     for (let k = 0; k <= 84; k++) outerPts.push(projectRadius(OUTER_R, (k / 84) * TAU, OUTER_TILT, OUTER_SPIN));
-    ctx.strokeStyle = rgba(OUTER_RGB, 0.09 * age);
+    ctx.strokeStyle = rgba(OUTER_RGB, 0.09 * age * bright);
     ctx.lineWidth = 1;
     ctx.setLineDash([1.5, 9]);
     tracePath(ctx, outerPts);
@@ -138,7 +140,7 @@ function drawStructures(ctx, graph, t) {
     const inner = projectRadius(RING_R - 7, a, RING_TILT, RING_SPIN);
     const outer = projectRadius(RING_R + 7, a, RING_TILT, RING_SPIN);
     const dim = clamp(dimOf(n) * age, 0, 1);
-    ctx.strokeStyle = rgba(n.kind === 'chapter' ? PETAL_RGB : RING_RGB, 0.26 * dim);
+    ctx.strokeStyle = rgba(n.kind === 'chapter' ? PETAL_RGB : RING_RGB, 0.26 * dim * bright);
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(inner.x, inner.y);
@@ -159,7 +161,7 @@ function drawStructures(ctx, graph, t) {
         const a0 = Math.min(...scored.map((n) => n.angle)) - 0.22;
         const a1 = Math.max(...scored.map((n) => n.angle)) + 0.22;
         for (let k = 0; k <= 64; k++) arc.push(projectRadius(ringR, a0 + ((a1 - a0) * k) / 64, PETAL_TILT, PETAL_SPIN));
-        ctx.strokeStyle = rgba(PETAL_RGB, 0.22 * grown * age);
+        ctx.strokeStyle = rgba(PETAL_RGB, 0.22 * grown * age * bright);
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 6]);
         tracePath(ctx, arc);
@@ -170,7 +172,7 @@ function drawStructures(ctx, graph, t) {
         if (typeof p.angle !== 'number') continue;
         const a0 = projectRadius(ringR - 5, p.angle, PETAL_TILT, PETAL_SPIN);
         const a1 = projectRadius(ringR + 5, p.angle, PETAL_TILT, PETAL_SPIN);
-        ctx.strokeStyle = rgba(PETAL_RGB, 0.16 * grown * age);
+        ctx.strokeStyle = rgba(PETAL_RGB, 0.16 * grown * age * bright);
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(a0.x, a0.y);

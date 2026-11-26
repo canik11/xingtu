@@ -324,8 +324,10 @@ export function bindInteraction() {
     (e) => {
       e.preventDefault();
       const graph = ui.level === 'local' ? getFocus() : null;
-      if (graph && graph.level === 1 && graph.ringCount > 1) {
-        // 滚轮在章节之间切换展开的那一章，选中同步到该章。
+      const sel = graph && ui.selection ? graph.byId.get(ui.selection) : null;
+      // 只有先点中某个章节节点，滚轮才用来切换展开的那一章；
+      // 没选中节点时滚轮仍是缩放视图，方便凑近看细节。
+      if (graph && graph.level === 1 && graph.ringCount > 1 && sel && sel.ring === 'ring') {
         const node = cycleOpenChapter(e.deltaY > 0 ? 1 : -1);
         if (node) {
           ui.selection = node.id;
@@ -333,6 +335,7 @@ export function bindInteraction() {
           return;
         }
       }
+      zoomAt(e.clientX, e.clientY, e.deltaY > 0 ? 0.9 : 1 / 0.9);
     },
     { passive: false }
   );
