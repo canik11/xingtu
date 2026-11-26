@@ -5,7 +5,7 @@ import { cam, ui, view } from '../state.js';
 import { MAX_SCALE, worldToScreen } from '../camera.js';
 import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet } from '../hierarchy.js';
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
-import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_TILT, RING_SPIN, PETAL_TILT, PETAL_SPIN, OUTER_TILT, OUTER_SPIN } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
@@ -736,29 +736,29 @@ class WebGLScene {
     g.clear();
     // 轮廓线和关系线共用设置里的「关系线亮度」，不另开一套参数。
     const bright = scaledAppearance().edgeBrightness;
-    const proj = (radius, angle, tilt, spin = 0) => focusOrbitScreen(radius, angle, tilt, spin);
-    const strokeArc = (radius, a0, a1, steps, color, alpha, width = 1, tilt = RING_TILT, spin = 0) => {
-      const p0 = proj(radius, a0, tilt, spin);
+    const proj = (radius, angle, tilt, spin = 0, lift = 0) => focusOrbitScreen(radius, angle, tilt, spin, lift);
+    const strokeArc = (radius, a0, a1, steps, color, alpha, width = 1, tilt = RING_TILT, spin = 0, lift = 0) => {
+      const p0 = proj(radius, a0, tilt, spin, lift);
       g.moveTo(p0.x, p0.y);
       for (let i = 1; i <= steps; i++) {
-        const p = proj(radius, a0 + ((a1 - a0) * i) / steps, tilt, spin);
+        const p = proj(radius, a0 + ((a1 - a0) * i) / steps, tilt, spin, lift);
         g.lineTo(p.x, p.y);
       }
       g.stroke({ width, color, alpha });
     };
 
     // 内环：整圈极淡的轨道线，让人一眼看到「所有章节都在这条环上」。
-    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.12 * age * bright, 1, RING_TILT, RING_SPIN);
+    strokeArc(graph.ringRadius, 0, TAU, 96, 0x80b2f4, 0.12 * age * bright, 1, RING_TILT, RING_SPIN, RING_LIFT);
     // 外环：只有真的存在跨条目关系时才出现。
     if (graph.outerCount) {
-      strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.075 * age * bright, 1, OUTER_TILT, OUTER_SPIN);
+      strokeArc(graph.outerRadius, 0, TAU, 108, 0x76a2e2, 0.075 * age * bright, 1, OUTER_TILT, OUTER_SPIN, OUTER_LIFT);
     }
 
     // 内环刻度：每个下级节点所在角度画一小段径向刻线。
     for (const n of graph.ringNodes || []) {
       const a = n.angle ?? 0;
-      const p1 = proj(graph.ringRadius - 7, a, RING_TILT, RING_SPIN);
-      const p2 = proj(graph.ringRadius + 7, a, RING_TILT, RING_SPIN);
+      const p1 = proj(graph.ringRadius - 7, a, RING_TILT, RING_SPIN, RING_LIFT);
+      const p2 = proj(graph.ringRadius + 7, a, RING_TILT, RING_SPIN, RING_LIFT);
       g.moveTo(p1.x, p1.y).lineTo(p2.x, p2.y).stroke({
         width: 1.1,
         color: n.kind === 'chapter' ? 0xc69eff : 0x80b2f4,
@@ -774,12 +774,12 @@ class WebGLScene {
       if (grown > 0.02) {
         const ringR = PETAL_RING_R;
         // 画成完整一圈：知识点绕整圈铺开，只画覆盖弧段会让点看起来悬在环外。
-        strokeArc(ringR, 0, TAU, 160, 0xc69eff, 0.2 * grown * age * bright, 1, PETAL_TILT, PETAL_SPIN);
+        strokeArc(ringR, 0, TAU, 160, 0xc69eff, 0.2 * grown * age * bright, 1, PETAL_TILT, PETAL_SPIN, PETAL_LIFT);
         for (const n of petals) {
           const a = n.angle;
           if (typeof a !== 'number') continue;
-          const p0 = proj(ringR - 5, a, PETAL_TILT, PETAL_SPIN);
-          const p1 = proj(ringR + 5, a, PETAL_TILT, PETAL_SPIN);
+          const p0 = proj(ringR - 5, a, PETAL_TILT, PETAL_SPIN, PETAL_LIFT);
+          const p1 = proj(ringR + 5, a, PETAL_TILT, PETAL_SPIN, PETAL_LIFT);
           g.moveTo(p0.x, p0.y).lineTo(p1.x, p1.y).stroke({
             width: 1,
             color: 0xc69eff,

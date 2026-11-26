@@ -6,7 +6,7 @@ import { cam, view, ui } from '../state.js';
 import { worldToScreen } from '../camera.js';
 import { drawSpace, drawVignette, drawGrain } from './space.js';
 import { drawAmbient } from './ambient.js';
-import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, PETAL_TILT, PETAL_SPIN, OUTER_TILT, OUTER_SPIN } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
 
@@ -84,8 +84,8 @@ function drawOrder(graph) {
   return [...graph.nodes].sort((a, b) => depthOf(a) - depthOf(b));
 }
 
-function projectRadius(radius, angle, tilt, spin = 0) {
-  return focusOrbitScreen(radius, angle, tilt, spin);
+function projectRadius(radius, angle, tilt, spin = 0, lift = 0) {
+  return focusOrbitScreen(radius, angle, tilt, spin, lift);
 }
 
 /** 主绘制：背景与粒子都沿用原星空。 */
@@ -124,7 +124,7 @@ function drawStructures(ctx, graph, t) {
 
   // 内环：细线 + 每个章节位置上的一对刻度。
   const ringPts = [];
-  for (let k = 0; k <= 72; k++) ringPts.push(projectRadius(RING_R, (k / 72) * TAU, RING_TILT, RING_SPIN));
+  for (let k = 0; k <= 72; k++) ringPts.push(projectRadius(RING_R, (k / 72) * TAU, RING_TILT, RING_SPIN, RING_LIFT));
   ctx.strokeStyle = rgba(RING_RGB, 0.13 * age * bright);
   ctx.lineWidth = 1;
   ctx.setLineDash([2, 7]);
@@ -135,7 +135,7 @@ function drawStructures(ctx, graph, t) {
   // 外环：只在真的存在外部关系时出现。
   if (graph.outerCount) {
     const outerPts = [];
-    for (let k = 0; k <= 84; k++) outerPts.push(projectRadius(OUTER_R, (k / 84) * TAU, OUTER_TILT, OUTER_SPIN));
+    for (let k = 0; k <= 84; k++) outerPts.push(projectRadius(OUTER_R, (k / 84) * TAU, OUTER_TILT, OUTER_SPIN, OUTER_LIFT));
     ctx.strokeStyle = rgba(OUTER_RGB, 0.09 * age * bright);
     ctx.lineWidth = 1;
     ctx.setLineDash([1.5, 9]);
@@ -147,8 +147,8 @@ function drawStructures(ctx, graph, t) {
   // 内环刻度：章节所在角度画一对短径向刻线。
   for (const n of graph.ringNodes || []) {
     const a = n.angle ?? 0;
-    const inner = projectRadius(RING_R - 7, a, RING_TILT, RING_SPIN);
-    const outer = projectRadius(RING_R + 7, a, RING_TILT, RING_SPIN);
+    const inner = projectRadius(RING_R - 7, a, RING_TILT, RING_SPIN, RING_LIFT);
+    const outer = projectRadius(RING_R + 7, a, RING_TILT, RING_SPIN, RING_LIFT);
     const dim = clamp(dimOf(n) * age, 0, 1);
     ctx.strokeStyle = rgba(n.kind === 'chapter' ? PETAL_RGB : RING_RGB, 0.26 * dim * bright);
     ctx.lineWidth = 1.1;
@@ -167,7 +167,7 @@ function drawStructures(ctx, graph, t) {
       const ringR = PETAL_RING_R;
       // 完整一圈：知识点绕整圈铺开，只画覆盖弧段会让点看起来悬在环外。
       const arc = [];
-      for (let k = 0; k <= 96; k++) arc.push(projectRadius(ringR, (k / 96) * TAU, PETAL_TILT, PETAL_SPIN));
+      for (let k = 0; k <= 96; k++) arc.push(projectRadius(ringR, (k / 96) * TAU, PETAL_TILT, PETAL_SPIN, PETAL_LIFT));
       ctx.strokeStyle = rgba(PETAL_RGB, 0.2 * grown * age * bright);
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 6]);
@@ -176,8 +176,8 @@ function drawStructures(ctx, graph, t) {
       ctx.setLineDash([]);
       for (const p of pts) {
         if (typeof p.angle !== 'number') continue;
-        const a0 = projectRadius(ringR - 5, p.angle, PETAL_TILT, PETAL_SPIN);
-        const a1 = projectRadius(ringR + 5, p.angle, PETAL_TILT, PETAL_SPIN);
+        const a0 = projectRadius(ringR - 5, p.angle, PETAL_TILT, PETAL_SPIN, PETAL_LIFT);
+        const a1 = projectRadius(ringR + 5, p.angle, PETAL_TILT, PETAL_SPIN, PETAL_LIFT);
         ctx.strokeStyle = rgba(PETAL_RGB, 0.16 * grown * age * bright);
         ctx.lineWidth = 1;
         ctx.beginPath();
