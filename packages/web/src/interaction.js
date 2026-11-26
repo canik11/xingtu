@@ -337,7 +337,10 @@ export function bindInteraction() {
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
     };
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.altKey && !textField(e.target)) {
+    // 长卷/面板的大纲行是 contenteditable，但它们的编辑是「整块重绘 + 快照撤销」，
+    // 浏览器原生撤销在重绘后就失效了，所以这里必须把撤销交还给应用自己的 undo 栈。
+    const outlineField = !!(e.target && e.target.closest && e.target.closest('.doc-text'));
+    if (mod && !e.altKey && (!textField(e.target) || outlineField)) {
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -346,7 +349,7 @@ export function bindInteraction() {
         if (ok) sfx.undo();
         return;
       }
-      if (key === 'y') {
+      if (key === 'y' || (key === 'z' && e.shiftKey)) {
         e.preventDefault();
         const ok = redo();
         toast(ok ? '已重做' : '没有可重做的操作');

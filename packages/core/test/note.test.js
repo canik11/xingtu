@@ -9,6 +9,7 @@ import {
   indentBlock,
   isBlockDescendant,
   makeNote,
+  mergeBlockBackward,
   moveNoteBlock,
   noteFromText,
   noteToText,
@@ -130,6 +131,37 @@ test('pasteIntoNote 多行粘贴拆条并去掉项目符号', () => {
   assert.equal(note[0].text, '头部一');
   assert.equal(note[1].text, '二');
   assert.equal(note[2].text, '三');
+});
+
+test('mergeBlockBackward 把条目并入上一条，带着子级一起搬过去', () => {
+  const note = makeNote([['A', []], ['B', ['B1']]]);
+  const b = note[1];
+  const res = mergeBlockBackward(note, b.id);
+  assert.equal(res.ok, true);
+  assert.equal(res.focusId, note[0].id);
+  assert.equal(res.caret, 1);
+  assert.equal(note.length, 1);
+  assert.equal(note[0].text, 'AB');
+  assert.equal(note[0].children.length, 1);
+  assert.equal(note[0].children[0].text, 'B1');
+});
+
+test('mergeBlockBackward 同层第一条并入父条目，子级替换自己的位置', () => {
+  const note = makeNote([['章', [['节一', [['细节', []]]], ['节二', []]]]]);
+  const first = note[0].children[0];
+  const res = mergeBlockBackward(note, first.id);
+  assert.equal(res.ok, true);
+  assert.equal(res.focusId, note[0].id);
+  assert.equal(note[0].text, '章节一');
+  assert.equal(note[0].children.length, 2);
+  assert.equal(note[0].children[0].text, '细节');
+  assert.equal(note[0].children[1].text, '节二');
+});
+
+test('mergeBlockBackward 根级第一条没有可并入的目标', () => {
+  const note = makeNote(['唯一章节']);
+  assert.deepEqual(mergeBlockBackward(note, note[0].id), { ok: false, reason: 'root' });
+  assert.equal(note.length, 1);
 });
 
 test('noteFromText 按缩进还原层级', () => {

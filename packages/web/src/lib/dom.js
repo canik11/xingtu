@@ -56,6 +56,10 @@ export function cacheDom() {
   el.panelReveal = $id('panelReveal');
   el.modalLayer = $id('modalLayer');
   el.addForm = $id('addForm');
+  el.addTitle = $id('addTitle');
+  el.addSubtitle = $id('addSubtitle');
+  el.addNote = $id('addNote');
+  el.addSubmit = $id('addSubmit');
   el.addName = $id('addName');
   el.addCat = $id('addCat');
   el.addDesc = $id('addDesc');
@@ -113,6 +117,7 @@ export function cacheDom() {
   el.docLayer = $id('docLayer');
   el.docBody = $id('docBody');
   el.docClose = $id('docClose');
+  el.docAddCourse = $id('docAddCourse');
   el.docCollapseAll = $id('docCollapseAll');
   el.docExpandAll = $id('docExpandAll');
   el.docStatus = $id('docStatus');

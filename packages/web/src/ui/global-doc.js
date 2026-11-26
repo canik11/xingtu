@@ -7,6 +7,7 @@ import {
   findBlockOwner,
   indentBlock,
   isBlockDescendant,
+  mergeBlockBackward,
   moveNoteBlock,
   outdentBlock,
   pasteIntoNote,
@@ -144,17 +145,59 @@ function onRichFocusOut(event) {
   renderTextState(textEl, owner);
 }
 
+// 把 DOM 里的当前文本写回数据层。结构操作（回车/缩进/合并/粘贴）都会触发整块重绘，
+// 而重绘只认 block.text，所以动手改结构之前必须先 flush，否则还没同步进数据的字会消失。
+function writeBackText(textEl, owner) {
+  if (!textEl || !owner) return;
+  owner.block.text = currentText(textEl).slice(0, NOTE_LIMIT);
+}
+
+// position 可以是 'end' / 'start'，也可以是一个字符偏移（结构操作后保持光标位置用）。
 function focusBlock(id, position = 'end') {
   const row = el.docBody.querySelector(`.doc-row[data-nid="${cssEscape(id)}"]`);
   const text = row?.querySelector('.doc-text');
   if (!text) return;
   const owner = ownerOf(id);
   enterTextEdit(text, owner);
-  text.focus({ preventScroll: false });
+  text.focus({ preventScroll: true });
+  if (typeof position === 'number') setCaretOffset(text, position);
+  else {
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    range.collapse(position === 'start');
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  row.scrollIntoView({ block: 'nearest' });
+}
+
+// 按字符偏移落光标（跨多个文本节点时逐个节点扣减）。
+function setCaretOffset(textEl, offset) {
+  const target = Math.max(0, Math.min(currentText(textEl).length, offset || 0));
   const sel = window.getSelection();
+  if (!sel) return;
   const range = document.createRange();
-  range.selectNodeContents(text);
-  range.collapse(false);
+  const walker = document.createTreeWalker(textEl, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  let left = target;
+  let placed = false;
+  while (node) {
+    const len = node.nodeValue.length;
+    if (left <= len) {
+      range.setStart(node, left);
+      placed = true;
+      break;
+    }
+    left -= len;
+    node = walker.nextNode();
+  }
+  if (!placed) {
+    range.selectNodeContents(textEl);
+    range.collapse(false);
+  } else {
+    range.collapse(true);
+  }
   sel.removeAllRanges();
   sel.addRange(range);
 }
@@ -172,7 +215,8 @@ function refreshAfterStructure() {
   reindex();
   refreshOutline();
   if (ui.focusGraph && ui.focusId) rebuildFocus();
-  scheduleSave();
+  // 结构操作各自留一个撤销点，否则会被 store 的 700ms 合并窗口并进上一次打字。
+  scheduleSave({ force: true });
 }
 
 function setStatus(message) {
@@ -557,35 +601,84 @@ function onDocPaste(event) {
 }
 
 function onDocKeydown(event) {
+  // 输入法合成中（拼音还没上屏）按键不处理：此时 DOM 里的字还没进数据层，
+  // 一旦整体重绘就会把这一行恢复成旧内容，看起来就是「这排内容直接没了」。
+  if (event.isComposing || event.keyCode === 229) return;
   const text = event.target.closest('.doc-text');
   if (!text) return;
   const row = text.closest('.doc-row');
   const owner = ownerOf(row?.dataset.nid);
   if (!owner) return;
+  const mod = event.ctrlKey || event.metaKey || event.altKey;
 
   if (event.key === 'Enter') {
     event.preventDefault();
+    writeBackText(text, owner);
     const offset = caretOffset(text);
-    const next = splitBlock(owner.node.note, owner.block.id, offset, currentText(text));
+    const next = splitBlock(owner.node.note, owner.block.id, offset, owner.block.text);
     refreshAfterStructure();
-    render(next?.id || null, 'end');
+    // 拆开后光标应落在新条目开头（后半段文字之前），而不是末尾。
+    render(next?.id || null, next ? 'start' : 'end');
     sfx.docAdd();
-    setStatus('已新增条目');
+    setStatus(next ? '已拆出新条目' : '已新增条目');
     return;
   }
   if (event.key === 'Tab') {
+    // Ctrl+Tab 是切窗口、Alt+Tab 是切应用，不能被当成缩进吞掉。
+    if (mod) return;
     event.preventDefault();
+    writeBackText(text, owner);
+    const offset = caretOffset(text);
     const result = event.shiftKey
       ? outdentBlock(owner.node.note, owner.block.id)
       : indentBlock(owner.node.note, owner.block.id);
-    if (result.ok) {
-      refreshAfterStructure();
-      render(owner.block.id, 'end');
-      sfx.docIndent(!event.shiftKey);
+    if (!result.ok) {
+      const message =
+        result.reason === 'first'
+          ? '这是同层的第一条，没法再降一级'
+          : result.reason === 'root'
+            ? '已经是顶层条目，没法再升一级'
+            : '这一条不能再缩进了';
+      setStatus(message);
+      toast(message);
+      return;
     }
+    refreshAfterStructure();
+    // 文本没变，只变了层级：保留光标偏移，缩进后还能接着往下写。
+    render(owner.block.id, offset);
+    sfx.docIndent(!event.shiftKey);
+    setStatus(event.shiftKey ? '已升一级' : '已降一级');
     return;
   }
-  if (event.key === 'Backspace' && !currentText(text).length && !owner.block.children?.length) {
+  if (event.key === 'Backspace' && !mod && !event.shiftKey) {
+    const sel = window.getSelection();
+    const collapsed = !sel || sel.rangeCount === 0 || sel.isCollapsed;
+    const offset = caretOffset(text);
+    // 行首退格：并入上一条（标准大纲编辑器的行为），而不是只删空行。
+    if (collapsed && offset === 0) {
+      event.preventDefault();
+      writeBackText(text, owner);
+      const merged = mergeBlockBackward(owner.node.note, owner.block.id);
+      if (merged.ok) {
+        refreshAfterStructure();
+        render(merged.focusId, merged.caret);
+        sfx.docRemove();
+        setStatus('已并入上一条');
+        return;
+      }
+      if (!currentText(text).length && !owner.block.children?.length) {
+        const result = removeBlock(owner.node.note, owner.block.id);
+        refreshAfterStructure();
+        render(result.focusId || null, 'end');
+        sfx.docRemove();
+        setStatus('已删除空条目');
+        return;
+      }
+      setStatus(merged.reason === 'root' ? '已经是第一条，没有可并入的上一条' : '这一条没法并入上一条');
+      return;
+    }
+  }
+  if (event.key === 'Backspace' && !mod && !currentText(text).length && !owner.block.children?.length) {
     event.preventDefault();
     const result = removeBlock(owner.node.note, owner.block.id);
     refreshAfterStructure();
@@ -679,6 +772,17 @@ export function isGlobalDocOpen() {
 // 撤销/重做等外部改动后，长卷是打开状态就按最新数据重绘（保留滚动位置）。
 export function refreshGlobalDoc() {
   if (isOpen) render();
+}
+
+// 新建课程后定位到它：滚到可视区中间并短暂高亮，免得新建完找不到。
+export function revealNode(nodeId) {
+  if (!isOpen) return;
+  render();
+  const section = el.docBody.querySelector(`.doc-node[data-node-id="${cssEscape(nodeId)}"]`);
+  if (!section) return;
+  section.scrollIntoView({ block: 'center' });
+  section.classList.add('is-new');
+  setTimeout(() => section.classList.remove('is-new'), 1800);
 }
 
 export function openGlobalDoc() {

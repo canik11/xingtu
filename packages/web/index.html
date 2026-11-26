@@ -135,8 +135,8 @@
       <form class="modal" id="addForm" autocomplete="off">
         <div class="modal-head">
           <div>
-            <h2>添加知识点</h2>
-            <p>在星图上点亮一颗新的星辰</p>
+            <h2 id="addTitle">添加知识点</h2>
+            <p id="addSubtitle">在星图上点亮一颗新的星辰</p>
           </div>
           <button class="x-btn" type="button" data-close-modal aria-label="关闭">×</button>
         </div>
@@ -159,7 +159,7 @@
           <label for="addDesc">一句话简介 <span>可稍后补充</span></label>
           <textarea id="addDesc" maxlength="200" placeholder="用一句话说明这个知识点，例如：研究向量空间与线性映射的代数结构。"></textarea>
         </div>
-        <div class="field-note" style="margin: -6px 0 16px">创建后会直接打开笔记页，可以在那里用大纲详细记录。</div>
+        <div class="field-note" id="addNote" style="margin: -6px 0 16px">创建后会直接打开笔记页，可以在那里用大纲详细记录。</div>
         <div class="field">
           <label>关联知识点 <span>可选</span></label>
           <div class="rel-editor" id="addRels"></div>
@@ -167,7 +167,7 @@
         </div>
         <div class="modal-foot">
           <button class="btn ghost" type="button" data-close-modal>取消</button>
-          <button class="btn primary" type="submit">点亮节点</button>
+          <button class="btn primary" id="addSubmit" type="submit">点亮节点</button>
         </div>
       </form>
     </div>
@@ -184,6 +184,7 @@
             <p>所有知识点放在同一份长卷里。拖动左侧圆点：放到条目之间移动，放到条目中间合并为子级，放到知识点标题上归入该节点。</p>
           </div>
           <div class="doc-head-actions">
+            <button class="link-btn" id="docAddCourse" type="button" title="在当前长卷里新建一门课程">＋ 新建课程</button>
             <button class="link-btn" id="docCollapseAll" type="button">全部折叠</button>
             <button class="link-btn" id="docExpandAll" type="button">全部展开</button>
             <button class="x-btn" id="docClose" type="button" aria-label="关闭星河长卷">×</button>

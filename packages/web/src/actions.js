@@ -29,7 +29,7 @@ import { bindKbDialog, openKbDialog, syncKbUi } from './ui/kb-dialog.js';
 import { createKbFile, getKbFileName, kbFileSupported, pickKbFile, unbindKbFile } from './kb-file.js';
 import { createHostKb, hostKbSupported, pickHostKb } from './kb-host.js';
 import { bindRewardDialog, openRewardDialog } from './ui/reward-dialog.js';
-import { openGlobalDoc } from './ui/global-doc.js';
+import { isGlobalDocOpen, openGlobalDoc, refreshGlobalDoc, revealNode } from './ui/global-doc.js';
 import { openSoundDialog } from './ui/sound.js';
 import * as sfx from './audio/sfx.js';
 import { fitFocus, rebuildFocus, projectFocusNode } from './focus.js';
@@ -270,7 +270,7 @@ export function syncMenuState() {
 
 /* ------------------------- 添加知识点 ------------------------- */
 
-const addState = { relations: [] };
+const addState = { relations: [], fromDoc: false };
 
 function renderAddRels() {
   renderRelations(el.addRels, addState.relations, null);
@@ -294,12 +294,23 @@ function nearestCategoryName(pos) {
 /**
  * 打开“添加知识点”弹窗。
  * @param {[number,number]|null} [pos] 世界坐标（双击空白处传入）
+ * @param {{ fromDoc?: boolean }} [options] fromDoc：从星河长卷里新建课程，弹窗改成课程文案
  */
-export function openAddNode(pos) {
+export function openAddNode(pos, options = {}) {
   if (isPanelOpenImpl()) closePanel(true);
+  const fromDoc = !!options.fromDoc;
+  addState.fromDoc = fromDoc;
   addState.pendingPos = pos || null;
   addState.relations = [];
   el.addForm.reset();
+  if (el.addTitle) el.addTitle.textContent = fromDoc ? '新建课程' : '添加知识点';
+  if (el.addSubtitle) el.addSubtitle.textContent = fromDoc ? '这门课会以章节树出现在长卷里' : '在星图上点亮一颗新的星辰';
+  if (el.addNote) {
+    el.addNote.textContent = fromDoc
+      ? '创建后会留在长卷里，接着在它下面写章节和知识点。'
+      : '创建后会直接打开笔记页，可以在那里用大纲详细记录。';
+  }
+  if (el.addSubmit) el.addSubmit.textContent = fromDoc ? '新建课程' : '点亮节点';
   el.addCat.value = pos
     ? nearestCategoryName(pos)
     : ui.selection && index.getNode(ui.selection)
@@ -324,6 +335,7 @@ export function closeAddModal(force = false) {
   }
   closeModal();
   addState.pendingPos = null;
+  addState.fromDoc = false;
 }
 
 /** 添加弹窗里是否已经填了内容。 */
@@ -374,12 +386,22 @@ export function saveNewNode() {
   ensureAnchors(data);
   refreshOutline();
   heat(0.95);
-  closeAddModal();
+  // 从长卷里新建的课程：留在长卷里并定位过去，不要切到笔记页。
+  const stayInDoc = addState.fromDoc && isGlobalDocOpen();
+  // 已经保存进数据了，直接关窗：不能再走「放弃这个知识点？」的确认分支。
+  closeAddModal(true);
   selectNode(nodeId);
   updateStats();
   refreshCategoryDatalist();
   updateDock();
   saveNow();
+  if (stayInDoc) {
+    refreshGlobalDoc();
+    revealNode(nodeId);
+    sfx.lockLight();
+    toast(`已新建课程「${node.name}」，接着在下面写章节吧`);
+    return;
+  }
   enterLocal(nodeId, { from3D: ui.level === 'sphere', openSidebar: true });
   sfx.lockLight();
   toast(`已点亮「${node.name}」，开始记录笔记吧`);
@@ -786,6 +808,10 @@ export function bindActions() {
       closePanel(true);
       openGlobalDoc();
     });
+  }
+  // 长卷头部「＋ 新建课程」：复用添加知识点弹窗，但保存后留在长卷里。
+  if (el.docAddCourse) {
+    el.docAddCourse.addEventListener('click', () => openAddNode(null, { fromDoc: true }));
   }
 
   el.kbPathInput.addEventListener('change', () => {

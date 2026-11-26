@@ -1092,6 +1092,8 @@ body.appearance-dragging {
 
 /* 全项目大纲：把全部知识点放进一份可拖拽的大文档。 */
 body.doc-open { overflow: hidden; }
+/* 长卷压在普通弹窗之上（弹窗默认 z-index:60），从长卷里新建课程时才看得见表单。 */
+body.doc-open .modal-layer { z-index: 90; }
 .doc-layer {
   position: fixed;
   inset: 0;
@@ -1164,6 +1166,14 @@ body.doc-open { overflow: hidden; }
 .doc-body::-webkit-scrollbar-thumb { background: rgba(150, 180, 230, .22); border-radius: 99px; }
 .doc-node {
   margin: 0 0 32px;
+}
+/* 新建课程后的短暂高亮，配合 revealNode 滚到该课程位置。 */
+.doc-node.is-new > .doc-node-head {
+  animation: docNodeFlash 1.8s ease-out;
+}
+@keyframes docNodeFlash {
+  0% { background: rgba(120, 190, 255, .28); box-shadow: 0 0 0 1px rgba(150, 210, 255, .5) inset; }
+  100% { background: transparent; box-shadow: none; }
 }
 .doc-node-head {
   display: flex;

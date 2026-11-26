@@ -325,6 +325,44 @@ export function removeBlock(note, blockId) {
 }
 
 /**
+ * 行首退格：把当前条目并入上一条（文本接在上一条末尾，子级接在它原有子级之后）。
+ * 当前条目是同层第一条时并入父条目；根级第一条没有可并入的目标，返回 ok:false。
+ * 第二行起的内容不会丢：被并的条目会带着自己的子级一起挂进目标条目。
+ * @param {import('../types.js').NoteBlock[]} note
+ * @param {string} blockId
+ * @returns {{ok:boolean, focusId?:string, caret?:number, reason?:string}}
+ */
+export function mergeBlockBackward(note, blockId) {
+  const entry = findNoteEntry(note, blockId);
+  if (!entry) return { ok: false, reason: 'missing' };
+  const block = entry.block;
+  const kids = Array.isArray(block.children) ? block.children : [];
+
+  // 同层：并入上一条的末尾。
+  if (entry.index > 0) {
+    const prev = entry.list[entry.index - 1];
+    const caret = Math.min(prev.text.length, LIMITS.noteText);
+    prev.text = (prev.text + block.text).slice(0, LIMITS.noteText);
+    if (kids.length) prev.children = (prev.children || []).concat(kids);
+    prev.collapsed = false;
+    entry.list.splice(entry.index, 1);
+    return { ok: true, focusId: prev.id, caret };
+  }
+
+  // 同层第一条：并入父条目，子级替换掉自己在父级里的位置。
+  if (!entry.parent) return { ok: false, reason: 'root' };
+  const parentEntry = findNoteEntry(note, entry.parent.id);
+  if (!parentEntry) return { ok: false, reason: 'missing' };
+  const parent = parentEntry.block;
+  const caret = Math.min(parent.text.length, LIMITS.noteText);
+  parent.text = (parent.text + block.text).slice(0, LIMITS.noteText);
+  const at = (parent.children || []).findIndex((child) => child.id === block.id);
+  if (kids.length) parent.children.splice(at < 0 ? 0 : at, 1, ...kids);
+  else if (at >= 0) parent.children.splice(at, 1);
+  return { ok: true, focusId: parent.id, caret };
+}
+
+/**
  * 切换折叠状态，返回新的折叠值（没有子级时返回 null）。
  * @returns {boolean|null}
  */

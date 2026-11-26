@@ -135,7 +135,7 @@ export function canRedo() {
   return redoStack.length > 0;
 }
 
-function rememberForUndo() {
+function rememberForUndo(force = false) {
   if (restoring) return;
   const now = Date.now();
   const text = JSON.stringify(snapshot());
@@ -151,7 +151,9 @@ function rememberForUndo() {
     return;
   }
   // 连续输入合并成一步：700ms 内的连续修改不再新增撤销点。
-  if (now - lastPushAt < 700) {
+  // 结构操作（回车/缩进/退格合并/粘贴/拖动）传 force，必须各自留一个撤销点，
+  // 否则「打字后立刻按 Tab」会把缩进和前面的打字一起吞掉，Ctrl+Z 看起来没用。
+  if (!force && now - lastPushAt < 700) {
     redoStack.length = 0;
     lastCommitted = text;
     lastCommittedFingerprint = fingerprint;
@@ -275,11 +277,12 @@ export function saveNow() {
 /**
  * 标记数据有修改：记下上一版供撤销，并点亮「未保存」提示，不自动落盘。
  * 保存交给用户：Ctrl+S / 点左上角月亮 / 面板的保存按钮。
- * @param {{ silent?: boolean }} [options] silent 时不亮提示、也不记撤销（视图状态用）。
+ * @param {{ silent?: boolean, force?: boolean }} [options] silent 时不亮提示、也不记撤销（视图状态用）；
+ *   force 时无视 700ms 合并窗口，强制留一个撤销点（结构操作用）。
  */
 export function scheduleSave(options = {}) {
   if (options.silent) return;
-  rememberForUndo();
+  rememberForUndo(options.force === true);
   publishSaveState();
 }
 
