@@ -24,24 +24,31 @@ export const RING_R = 232;
 export const PETAL_RING_R = RING_R + 100;
 // 三层轨道分别落在不同的空间平面上：内环微微后仰、知识环反向倾斜、外环立得最直。
 // 拖动旋转时三者会互相穿插，局部图才有真正的纵深，而不是一张平面上的几个圆。
-export const RING_TILT = 0.6;
-export const PETAL_TILT = 0.22;
-export const OUTER_TILT = 1.02;
+// 三层轨道各占一个方向明显不同的空间平面：除了绕 X 的俯仰，还各自带一个绕 Y 的偏航，
+// 圈与圈之间的夹角才拉得开，转起来能看清它们不是同一个平面上的同心圆。
+export const RING_TILT = 0.85;
+export const RING_SPIN = 0;
+export const PETAL_TILT = -0.32;
+export const PETAL_SPIN = 0.55;
+export const OUTER_TILT = 1.2;
+export const OUTER_SPIN = -0.4;
 
-/** 斜轨道面上的世界坐标：半径 radius、角度 angle，轨道面绕 X 轴倾斜 tilt。 */
-export function orbitPoint(radius, angle, tilt) {
+/** 斜轨道面上的世界坐标：半径 radius、角度 angle；tilt 绕 X 俯仰，spin 绕 Y 偏航。 */
+export function orbitPoint(radius, angle, tilt, spin = 0) {
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
-  return {
-    x: cosA * radius,
-    y: sinA * radius * Math.cos(tilt),
-    z: sinA * radius * Math.sin(tilt)
-  };
+  const x0 = cosA * radius;
+  const y0 = sinA * radius;
+  const y1 = y0 * Math.cos(tilt);
+  const z1 = y0 * Math.sin(tilt);
+  const cs = Math.cos(spin);
+  const ss = Math.sin(spin);
+  return { x: x0 * cs + z1 * ss, y: y1, z: -x0 * ss + z1 * cs };
 }
 
 /** 轨道上的点投影到屏幕；结构线（环、刻度、弧）两套渲染共用。 */
-export function focusOrbitScreen(radius, angle, tilt) {
-  const p = orbitPoint(radius, angle, tilt);
+export function focusOrbitScreen(radius, angle, tilt, spin = 0) {
+  const p = orbitPoint(radius, angle, tilt, spin);
   const q = projectPoint(p, ui.focusRot, DEPTH_R);
   return worldToScreen(q.x, q.y);
 }
@@ -118,12 +125,13 @@ function slotAngle(i, count, phase = 0) {
   return -Math.PI / 2 + (i + phase) * (TAU / Math.max(1, count));
 }
 
-function placeOnRing(node, angle, radius, tilt = RING_TILT) {
+function placeOnRing(node, angle, radius, tilt = RING_TILT, spin = 0) {
   node.angle = angle;
   node.radius = radius;
   node.tilt = tilt;
+  node.spin = spin;
   if (node.detached) return;
-  const p = orbitPoint(radius, angle, tilt);
+  const p = orbitPoint(radius, angle, tilt, spin);
   node.x = p.x;
   node.y = p.y;
   node.z = p.z;
@@ -221,7 +229,7 @@ export function updateFocusLayout(graph, dt = 16) {
       const count = Math.max(1, n.petalCount || 1);
       const parent = graph.byId.get(n.chapterId);
       const angle = knowledgeAngle(parent ? parent.angle : 0, n.slot, count);
-      const target = orbitPoint(PETAL_RING_R, angle, PETAL_TILT);
+      const target = orbitPoint(PETAL_RING_R, angle, PETAL_TILT, PETAL_SPIN);
       const ease = easeOutCubic(n.appear);
       const px = parent ? parent.x : 0;
       const py = parent ? parent.y : 0;
@@ -338,7 +346,7 @@ export function buildFocus(focusId) {
     if (entity.level === 1) {
       node.pointCount = pointsOf(item.id).length;
     }
-    placeOnRing(node, node.angle, RING_R, RING_TILT);
+    placeOnRing(node, node.angle, RING_R, RING_TILT, RING_SPIN);
     addEdge(edges, edgeMap, center, node, '', 'hierarchy');
     ringNodes.push(node);
   });
@@ -434,7 +442,7 @@ export function buildFocus(focusId) {
     const angle = slotAngle(i, Math.max(1, outerNodes.length), 0.5);
     node.angle = angle;
     node.radius = OUTER_R;
-    placeOnRing(node, angle, OUTER_R, OUTER_TILT);
+    placeOnRing(node, angle, OUTER_R, OUTER_TILT, OUTER_SPIN);
     // 外环不再是一条死圆：按 id 稳定地上下散开，变成包着内环的一层薄壳。
     if (!node.detached) {
       const j = (hashStr(`${node.id}|orbit`) % 1000) / 1000 - 0.5;
@@ -555,7 +563,7 @@ function layoutTargets(graph) {
       const parent = graph.byId.get(n.chapterId);
       const count = Math.max(1, n.petalCount || 1);
       const angle = knowledgeAngle(parent ? parent.angle : 0, n.slot, count);
-      out.push(orbitPoint(PETAL_RING_R, angle, PETAL_TILT));
+      out.push(orbitPoint(PETAL_RING_R, angle, PETAL_TILT, PETAL_SPIN));
     } else {
       out.push({ x: n.x, y: n.y, z: n.z });
     }

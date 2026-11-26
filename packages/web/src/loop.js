@@ -32,12 +32,7 @@ export function startLoop(ctx, gpu = null) {
       cool(dt);
     }
     // 局部图的知识环展开/收起两套渲染共用，必须在这里推进，否则 WebGL 下不生长。
-    if (ui.level === 'local') {
-      updateFocusLayout(getFocus(), dt);
-      // 慢慢自转：让人一眼看出这是三层倾斜轨道，拖拽旋转时暂停。
-      const draggingRotate = ui.dragNode && ui.dragNode.mode === 'rotate' && ui.dragNode.moved;
-      if (!draggingRotate) ui.focusRot.y += dt * 0.00012;
-    }
+    if (ui.level === 'local') updateFocusLayout(getFocus(), dt);
 
     tick(dt);
     if (gpu) {
