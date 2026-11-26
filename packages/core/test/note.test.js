@@ -133,6 +133,28 @@ test('pasteIntoNote 多行粘贴拆条并去掉项目符号', () => {
   assert.equal(note[2].text, '三');
 });
 
+test('pasteIntoNote 保留缩进层级，首行子级挂到当前条目', () => {
+  const note = makeNote(['章节']);
+  const res = pasteIntoNote(note, note[0].id, 2, '章节', '知识点一\n  细节甲\n  细节乙\n知识点二');
+  assert.equal(res.ok, true);
+  assert.equal(note.length, 2);
+  assert.equal(note[0].text, '章节知识点一');
+  assert.equal(note[0].children.length, 2);
+  assert.equal(note[0].children[0].text, '细节甲');
+  assert.equal(note[0].children[1].text, '细节乙');
+  assert.equal(note[1].text, '知识点二');
+  assert.equal(res.focusId, note[1].id);
+});
+
+test('pasteIntoNote 三层缩进保持嵌套', () => {
+  const note = makeNote(['根']);
+  pasteIntoNote(note, note[0].id, 0, '根', 'A\n  B\n    C\n  D');
+  assert.equal(note[0].text, 'A根');
+  assert.equal(note[0].children[0].text, 'B');
+  assert.equal(note[0].children[0].children[0].text, 'C');
+  assert.equal(note[0].children[1].text, 'D');
+});
+
 test('mergeBlockBackward 把条目并入上一条，带着子级一起搬过去', () => {
   const note = makeNote([['A', []], ['B', ['B1']]]);
   const b = note[1];

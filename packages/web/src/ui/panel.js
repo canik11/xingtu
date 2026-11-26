@@ -3,14 +3,14 @@
 import {
   countNote,
   findNoteEntry,
-  makeNoteBlock,
-  makeNote,
   noteToText,
   appendRootBlock,
   splitBlock,
   indentBlock,
   outdentBlock,
   removeBlock,
+  mergeBlockBackward,
+  pasteIntoNote,
   toggleBlock
 } from '@starmap/core';
 import { clamp } from '@starmap/core';
@@ -107,7 +107,7 @@ export function panelNode() {
 }
 
 /**
- * 打开某个知识点的详情面板。
+ * 打开某门课程的详情面板。
  * @param {string} id
  */
 export function openPanel(id) {
@@ -493,7 +493,7 @@ export function renderPanelView(n) {
     <div class="panel-meta" id="panelMeta">${panelMetaText(n)}</div>
     ${n.desc ? `<div class="panel-desc">${richText(n.desc)}</div>` : ''}
     <div class="mastery-progress"><span>全课掌握</span><b>${masteryPercent}%</b></div>
-    <div class="panel-tabs" role="tablist" aria-label="知识点详情">
+    <div class="panel-tabs" role="tablist" aria-label="课程详情">
       <button class="panel-tab${ui.panelTab === 'note' ? ' active' : ''}" type="button" role="tab" aria-selected="${ui.panelTab === 'note'}" data-act="tab" data-tab="note">笔记 <span id="panelNoteCount">${n.noteCount || 0}</span></button>
       <button class="panel-tab${ui.panelTab === 'rel' ? ' active' : ''}" type="button" role="tab" aria-selected="${ui.panelTab === 'rel'}" data-act="tab" data-tab="rel">关联 <span id="panelRelCount">${relCount}</span></button>
     </div>
@@ -676,17 +676,29 @@ export function addRootNoteBlock() {
   focusNoteBlock(block.id, 'start');
 }
 
+// 结构操作（回车/缩进/合并/粘贴）会整块重绘，重绘只认数据层里的 text，
+// 所以动手之前先把 DOM 里的文字 flush 回数据，避免输入法还没上屏的字消失。
+function flushNoteText(textEl, entry) {
+  if (!textEl || !entry) return;
+  entry.block.text = textEl.textContent
+    .replace(/\u00a0/g, ' ')
+    .replace(/\r?\n/g, ' ')
+    .slice(0, 2000);
+}
+
 function splitNoteBlock(blockId) {
   const n = panelNode();
   if (!n) return;
   const textEl = noteTextEl(blockId);
   if (!textEl) return;
-  const full = textEl.textContent.replace(/\u00a0/g, ' ');
+  const entry = findNoteEntry(n.note, blockId);
+  if (!entry) return;
+  flushNoteText(textEl, entry);
   const offset = caretOffset(textEl);
-  const next = splitBlock(n.note, blockId, offset);
+  const next = splitBlock(n.note, blockId, offset, entry.block.text);
   if (!next) return;
   renderNoteTab(n);
-  scheduleSave();
+  scheduleSave({ force: true });
   focusNoteBlock(next.id, 'start');
 }
 
@@ -694,14 +706,18 @@ function indentNoteBlock(blockId) {
   const n = panelNode();
   if (!n) return;
   const textEl = noteTextEl(blockId);
+  const entry = findNoteEntry(n.note, blockId);
+  if (!entry) return;
+  flushNoteText(textEl, entry);
   const offset = textEl ? caretOffset(textEl) : 0;
-  const ok = indentBlock(n.note, blockId);
-  if (!ok) {
-    toast('已经是同级第一条，无法再缩进');
+  // indentBlock 返回的是 {ok, reason} 对象，不能直接当布尔值判断（对象恒为真）。
+  const result = indentBlock(n.note, blockId);
+  if (!result.ok) {
+    toast(result.reason === 'first' ? '已经是同级第一条，没法再降一级' : '这一条不能再缩进');
     return;
   }
   renderNoteTab(n);
-  scheduleSave();
+  scheduleSave({ force: true });
   focusNoteBlock(blockId, offset);
 }
 
@@ -709,24 +725,27 @@ function outdentNoteBlock(blockId) {
   const n = panelNode();
   if (!n) return;
   const textEl = noteTextEl(blockId);
+  const entry = findNoteEntry(n.note, blockId);
+  if (!entry) return;
+  flushNoteText(textEl, entry);
   const offset = textEl ? caretOffset(textEl) : 0;
-  const ok = outdentBlock(n.note, blockId);
-  if (!ok) {
-    toast('已经在最外层');
+  const result = outdentBlock(n.note, blockId);
+  if (!result.ok) {
+    toast(result.reason === 'root' ? '已经在最外层，没法再升一级' : '这一条不能再升一级');
     return;
   }
   renderNoteTab(n);
-  scheduleSave();
+  scheduleSave({ force: true });
   focusNoteBlock(blockId, offset);
 }
 
 function deleteNoteBlock(blockId) {
   const n = panelNode();
   if (!n) return;
-  const focusId = removeBlock(n.note, blockId);
+  const result = removeBlock(n.note, blockId);
   renderNoteTab(n);
-  scheduleSave();
-  if (focusId) focusNoteBlock(focusId, 'end');
+  scheduleSave({ force: true });
+  if (result.focusId) focusNoteBlock(result.focusId, 'end');
 }
 
 function toggleNoteBlock(blockId) {
@@ -776,9 +795,26 @@ function onNoteKeydown(e) {
     else indentNoteBlock(entry.block.id);
     return;
   }
-  if (e.key === 'Backspace' && !textEl.textContent.trim() && caretOffset(textEl) === 0) {
-    e.preventDefault();
-    deleteNoteBlock(entry.block.id);
+  if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const sel = window.getSelection();
+    const collapsed = !sel || sel.rangeCount === 0 || sel.isCollapsed;
+    // 行首退格：并入上一条（和长卷保持一致），而不是只删空行。
+    if (collapsed && caretOffset(textEl) === 0) {
+      e.preventDefault();
+      flushNoteText(textEl, entry);
+      const merged = mergeBlockBackward(n.note, entry.block.id);
+      if (merged.ok) {
+        renderNoteTab(n);
+        scheduleSave({ force: true });
+        focusNoteBlock(merged.focusId, merged.caret);
+        return;
+      }
+      if (!textEl.textContent.trim() && !entry.block.children?.length) {
+        deleteNoteBlock(entry.block.id);
+        return;
+      }
+      toast(merged.reason === 'root' ? '已经是第一条，没有可并入的上一条' : '这一条没法并入上一条');
+    }
   }
 }
 
@@ -800,34 +836,12 @@ function onNotePaste(e) {
   }
   const full = textEl.textContent.replace(/\u00a0/g, ' ');
   const offset = caretOffset(textEl);
-  const lines = raw
-    .replace(/\r/g, '')
-    .split('\n')
-    .map((line) => line.replace(/^\s*[-*•]\s+/, '').trimEnd());
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  if (!lines.length) return;
-
-  if (lines.length === 1) {
-    entry.block.text = (full.slice(0, offset) + lines[0] + full.slice(offset)).slice(0, 2000);
-    renderNoteTab(n);
-    scheduleSave();
-    focusNoteBlock(entry.block.id, offset + lines[0].length);
-    return;
-  }
-
-  entry.block.text = (full.slice(0, offset) + lines[0]).slice(0, 2000);
-  let at = entry.index;
-  let lastId = entry.block.id;
-  for (let i = 1; i < lines.length; i++) {
-    const lineText = i === lines.length - 1 ? lines[i] + full.slice(offset) : lines[i];
-    const block = makeNoteBlock(lineText, []);
-    entry.list.splice(at + 1, 0, block);
-    at++;
-    lastId = block.id;
-  }
+  // 和长卷共用同一套解析：多行带缩进时保留层级，不再把每行拍平。
+  const result = pasteIntoNote(n.note, entry.block.id, offset, full, raw);
+  if (!result.ok) return;
   renderNoteTab(n);
-  scheduleSave();
-  focusNoteBlock(lastId, 'end');
+  scheduleSave({ force: true });
+  focusNoteBlock(result.focusId, result.focusPos);
 }
 
 /** 绑定面板内部所有事件（笔记输入、页签、按钮）。 */
@@ -916,7 +930,7 @@ export function renderPanelEdit(n) {
         <button class="panel-close" type="button" data-act="close" aria-label="关闭">×</button>
       </span>
     </div>
-    <h2 class="panel-title">编辑知识点</h2>
+    <h2 class="panel-title">编辑课程</h2>
     <div class="panel-form">
       <div class="field">
         <label for="editName">名称</label>
@@ -932,7 +946,7 @@ export function renderPanelEdit(n) {
         <div class="field-help">详细内容在「笔记」页用大纲记录；这里只保留一句摘要。</div>
       </div>
       <div class="field">
-        <label>关联知识点</label>
+        <label>关联课程</label>
         <div class="rel-editor" id="editRels"></div>
         <button class="link-btn" type="button" data-act="addEditRel">＋ 添加一条关联</button>
       </div>

@@ -66,7 +66,7 @@ export function setBlockCollapsed(id, collapsed) {
   persist();
 }
 
-/** 某个知识点整节是否折叠（长卷里按节点折叠）。 */
+/** 某门课程整节是否折叠（长卷里按课程折叠）。 */
 export function isNodeCollapsed(id) {
   load();
   return !!nodes[id];

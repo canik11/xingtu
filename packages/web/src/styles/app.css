@@ -1237,6 +1237,77 @@ body.doc-open .modal-layer { z-index: 90; }
   flex: none;
   font-size: 11px;
 }
+/* 课程头部的上移/下移/改名/删除：触屏没有 hover，所以常显。 */
+.doc-node-ops {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.doc-node-btn {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(160, 200, 255, .14);
+  border-radius: 6px;
+  background: rgba(120, 160, 220, .05);
+  color: #9db6d6;
+  font-size: 11px;
+  line-height: 1;
+  transition: .2s;
+}
+.doc-node-btn:hover {
+  border-color: rgba(190, 220, 255, .4);
+  background: rgba(160, 200, 255, .14);
+  color: #eef7ff;
+}
+.doc-node-btn.is-danger:hover {
+  border-color: rgba(255, 150, 150, .5);
+  background: rgba(255, 120, 120, .16);
+  color: #ffd9d9;
+}
+.doc-node-name {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 8px;
+  border: 1px solid rgba(160, 200, 255, .3);
+  border-radius: 6px;
+  background: rgba(20, 28, 44, .9);
+  color: #eaf4ff;
+  font-size: 16px;
+  font-weight: 600;
+}
+.doc-node-cat-select {
+  flex: none;
+  max-width: 130px;
+  padding: 3px 6px;
+  border: 1px solid rgba(160, 200, 255, .22);
+  border-radius: 6px;
+  background: rgba(20, 28, 44, .9);
+  color: #cfe3ff;
+  font-size: 11px;
+}
+.doc-node-edit-hint {
+  flex: none;
+  color: #667d9e;
+  font-size: 10px;
+}
+.doc-search {
+  width: 160px;
+  padding: 5px 10px;
+  border: 1px solid rgba(160, 200, 255, .2);
+  border-radius: 99px;
+  background: rgba(18, 26, 40, .72);
+  color: #eaf4ff;
+  font-size: 12px;
+}
+.doc-search::placeholder { color: #667d9e; }
+.doc-search:focus { outline: none; border-color: rgba(190, 220, 255, .5); }
+.doc-row.is-hit {
+  background: rgba(120, 190, 255, .2);
+  box-shadow: 0 0 0 1px rgba(160, 210, 255, .55) inset;
+  border-radius: 6px;
+}
 .doc-node-drop {
   display: none;
   margin: 7px 6px 3px;

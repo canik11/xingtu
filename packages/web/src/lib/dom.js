@@ -118,6 +118,7 @@ export function cacheDom() {
   el.docBody = $id('docBody');
   el.docClose = $id('docClose');
   el.docAddCourse = $id('docAddCourse');
+  el.docSearch = $id('docSearch');
   el.docCollapseAll = $id('docCollapseAll');
   el.docExpandAll = $id('docExpandAll');
   el.docStatus = $id('docStatus');

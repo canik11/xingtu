@@ -1,4 +1,4 @@
-// 业务动作：保存编辑、删除、添加知识点、导入导出、重布局、复位、外观。
+// 业务动作：保存编辑、删除、新建课程、导入导出、重布局、复位、外观。
 // 这里是唯一会“写数据”的地方，UI 层只调用这些函数。
 import {
   BUILTIN_CATEGORY_IDS,
@@ -79,7 +79,7 @@ export function saveEdit() {
     return;
   }
   if (nameTaken(data.nodes, name, n.id)) {
-    toast('已存在同名知识点');
+    toast('已存在同名课程');
     return;
   }
 
@@ -268,7 +268,7 @@ export function syncMenuState() {
   if (entity) el.menuDelete.textContent = `删除「${entity.name}」`;
 }
 
-/* ------------------------- 添加知识点 ------------------------- */
+/* ------------------------- 新建课程 ------------------------- */
 
 const addState = { relations: [], fromDoc: false };
 
@@ -292,7 +292,7 @@ function nearestCategoryName(pos) {
 }
 
 /**
- * 打开“添加知识点”弹窗。
+ * 打开“新建课程”弹窗。
  * @param {[number,number]|null} [pos] 世界坐标（双击空白处传入）
  * @param {{ fromDoc?: boolean }} [options] fromDoc：从星河长卷里新建课程，弹窗改成课程文案
  */
@@ -303,7 +303,7 @@ export function openAddNode(pos, options = {}) {
   addState.pendingPos = pos || null;
   addState.relations = [];
   el.addForm.reset();
-  if (el.addTitle) el.addTitle.textContent = fromDoc ? '新建课程' : '添加知识点';
+  if (el.addTitle) el.addTitle.textContent = fromDoc ? '新建课程' : '新建课程';
   if (el.addSubtitle) el.addSubtitle.textContent = fromDoc ? '这门课会以章节树出现在长卷里' : '在星图上点亮一颗新的星辰';
   if (el.addNote) {
     el.addNote.textContent = fromDoc
@@ -326,7 +326,7 @@ export function openAddNode(pos, options = {}) {
 export function closeAddModal(force = false) {
   if (!force && isAddOpen() && hasAddDraft()) {
     askConfirm({
-      title: '放弃这个知识点？',
+      title: '放弃这门课程？',
       message: '已经填写的内容还没添加，关闭后会丢失。',
       confirmText: '放弃并关闭',
       onConfirm: () => closeAddModal(true)
@@ -345,16 +345,16 @@ function hasAddDraft() {
   return !!(name || desc);
 }
 
-/** 保存新知识点。 */
+/** 保存新课程。 */
 export function saveNewNode() {
   const name = el.addName.value.trim().replace(/\s+/g, ' ');
   if (!name) {
-    toast('请先填写知识点名称');
+    toast('请先填写课程名称');
     el.addName.focus();
     return;
   }
   if (nameTaken(data.nodes, name, null)) {
-    toast('已存在同名知识点');
+    toast('已存在同名课程');
     el.addName.focus();
     return;
   }
@@ -388,7 +388,7 @@ export function saveNewNode() {
   heat(0.95);
   // 从长卷里新建的课程：留在长卷里并定位过去，不要切到笔记页。
   const stayInDoc = addState.fromDoc && isGlobalDocOpen();
-  // 已经保存进数据了，直接关窗：不能再走「放弃这个知识点？」的确认分支。
+  // 已经保存进数据了，直接关窗：不能再走「放弃这门课程？」的确认分支。
   closeAddModal(true);
   selectNode(nodeId);
   updateStats();

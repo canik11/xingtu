@@ -387,23 +387,50 @@ export function pasteIntoNote(note, blockId, offset, fullText, raw) {
   if (!entry) return { ok: false, focusId: null, focusPos: 'end' };
   const full = String(fullText == null ? entry.block.text : fullText).replace(/\u00a0/g, ' ');
   const at = Math.max(0, Math.min(full.length, offset));
+  // 剥离列表符号时保留它前面的缩进，缩进就是粘贴内容里的层级信息。
   const lines = String(raw || '')
     .replace(/\r/g, '')
     .split('\n')
-    .map((line) => line.replace(/^\s*[-*•]\s+/, '').trimEnd());
+    .map((line) => line.replace(/^([ \t]*)[-*•][ \t]+/, '$1').trimEnd());
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   if (!lines.length) return { ok: false, focusId: blockId, focusPos: at };
+  const content = lines.filter((line) => line.trim());
 
-  if (lines.length === 1) {
-    entry.block.text = (full.slice(0, at) + lines[0] + full.slice(at)).slice(0, LIMITS.noteText);
-    return { ok: true, focusId: blockId, focusPos: at + lines[0].length };
+  if (content.length === 1) {
+    const text = content[0].trim();
+    entry.block.text = (full.slice(0, at) + text + full.slice(at)).slice(0, LIMITS.noteText);
+    return { ok: true, focusId: blockId, focusPos: at + text.length };
   }
 
-  entry.block.text = (full.slice(0, at) + lines[0]).slice(0, LIMITS.noteText);
+  // 带缩进/列表层级的粘贴：按大纲解析成树，而不是把每一行都拍平成同级。
+  const hasOutline =
+    content.some((line) => /^[ \t]+\S/.test(line)) ||
+    lines.some((line) => /^[ \t]*[-*•][ \t]+\S/.test(line));
+  if (hasOutline) {
+    const tree = noteFromText(lines.join('\n'));
+    if (tree.length) {
+      // 首行接在粘贴位置，它下面的子级挂到当前条目；其余顶层条目插到当前条目之后。
+      const first = tree[0];
+      entry.block.text = (full.slice(0, at) + first.text + full.slice(at)).slice(0, LIMITS.noteText);
+      if (first.children && first.children.length) {
+        entry.block.children = (entry.block.children || []).concat(first.children);
+      }
+      let cursor = entry.index;
+      let lastId = entry.block.id;
+      for (let i = 1; i < tree.length; i++) {
+        entry.list.splice(cursor + 1, 0, tree[i]);
+        cursor++;
+        lastId = tree[i].id;
+      }
+      return { ok: true, focusId: lastId, focusPos: 'end' };
+    }
+  }
+
+  entry.block.text = (full.slice(0, at) + content[0]).slice(0, LIMITS.noteText);
   let cursor = entry.index;
   let lastId = entry.block.id;
-  for (let i = 1; i < lines.length; i++) {
-    const lineText = i === lines.length - 1 ? lines[i] + full.slice(at) : lines[i];
+  for (let i = 1; i < content.length; i++) {
+    const lineText = i === content.length - 1 ? content[i] + full.slice(at) : content[i];
     const block = makeNoteBlock(lineText, []);
     entry.list.splice(cursor + 1, 0, block);
     cursor++;

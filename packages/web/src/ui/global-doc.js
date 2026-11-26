@@ -1,17 +1,21 @@
-// 全项目大纲：把所有知识点的笔记树放进一份可滚动的大文档。
+// 全项目大纲：把所有课程的笔记树放进一份可滚动的大文档。
 // 左侧小圆点可拖动条目；拖到条目之间是移动，拖到条目中间是合并为子级，
-// 拖到某个知识点标题/底部投放区是归入该节点。
+// 拖到某门课程标题/底部投放区是归入该课程。
 import {
   appendRootBlock,
+  BUILTIN_CATEGORY_IDS,
   countNote,
   findBlockOwner,
   indentBlock,
   isBlockDescendant,
   mergeBlockBackward,
   moveNoteBlock,
+  nameTaken,
   outdentBlock,
   pasteIntoNote,
+  pruneEmptyCategories,
   removeBlock,
+  removeNode,
   splitBlock,
   toggleBlock
 } from '@starmap/core';
@@ -25,6 +29,7 @@ import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
 import { isNodeCollapsed, setAllCollapsed, setBlockCollapsed, setNodeCollapsed } from './fold-prefs.js';
 import { hasRichText, placeCaretFromPoint, renderRichText } from '../math/rich-text.js';
+import { askConfirm } from './confirm.js';
 import * as sfx from '../audio/sfx.js';
 
 const NOTE_LIMIT = 2000;
@@ -84,10 +89,16 @@ function nodeSection(node) {
           <h3>${esc(node.name)}</h3>
           <span class="doc-node-count">${countNote(note)} 条</span>
         </div>
+        <div class="doc-node-ops">
+          <button class="doc-node-btn" type="button" data-node-up="${esc(node.id)}" title="上移课程" aria-label="上移课程">↑</button>
+          <button class="doc-node-btn" type="button" data-node-down="${esc(node.id)}" title="下移课程" aria-label="下移课程">↓</button>
+          <button class="doc-node-btn" type="button" data-node-rename="${esc(node.id)}" title="改名 / 改分类" aria-label="改名或改分类">✎</button>
+          <button class="doc-node-btn is-danger" type="button" data-node-del="${esc(node.id)}" title="删除课程" aria-label="删除课程">×</button>
+        </div>
         <button class="link-btn doc-node-add" type="button" data-add-node="${esc(node.id)}">＋ 添加条目</button>
       </header>
       <div class="doc-node-drop" data-drop-section="${esc(node.id)}">拖到这里，归入「${esc(node.name)}」</div>
-      ${rows ? `<div class="doc-tree">${rows}</div>` : '<p class="doc-empty">这个知识点还没有笔记条目。</p>'}
+      ${rows ? `<div class="doc-tree">${rows}</div>` : '<p class="doc-empty">这门课程还没有章节。</p>'}
       <div class="doc-node-tail" data-drop-section="${esc(node.id)}"></div>
     </section>`;
 }
@@ -137,6 +148,15 @@ function onRichPointerDown(event) {
 }
 
 function onRichFocusOut(event) {
+  const nameInput = event.target.closest ? event.target.closest('.doc-node-name') : null;
+  if (nameInput) {
+    // 点分类下拉不算离开这门课：等下拉也失焦后再一起提交。
+    const copy = nameInput.closest('.doc-node-copy');
+    if (copy && event.relatedTarget && copy.contains(event.relatedTarget)) return;
+    const section = nameInput.closest('.doc-node');
+    if (section && nameInput.isConnected) commitNodeEdit(section.dataset.nodeId);
+    return;
+  }
   const textEl = event.target.closest ? event.target.closest('.doc-text') : null;
   if (!textEl || textEl.dataset.rich || !textEl.isConnected) return;
   const owner = ownerOf(textEl.closest('.doc-row')?.dataset.nid);
@@ -275,6 +295,165 @@ function toggleNodeFold(nodeId) {
   setNodeCollapsed(nodeId, !wasCollapsed);
   sfx.docFold(wasCollapsed);
   render();
+}
+
+/* ---------------------- 课程管理（排序 / 改名 / 删除） ---------------------- */
+
+function nodeSectionEl(nodeId) {
+  return el.docBody.querySelector(`.doc-node[data-node-id="${cssEscape(nodeId)}"]`);
+}
+
+// 课程顺序以 data.nodes 为准，↑↓ 直接交换数据层顺序后重绘。
+function moveCourse(nodeId, delta) {
+  const list = data.nodes || [];
+  const from = list.findIndex((node) => node.id === nodeId);
+  const to = from + delta;
+  if (from < 0) return;
+  if (to < 0 || to >= list.length) {
+    toast(delta < 0 ? '已经是第一门课程' : '已经是最后一门课程');
+    return;
+  }
+  const [node] = list.splice(from, 1);
+  list.splice(to, 0, node);
+  refreshAfterStructure();
+  render();
+  const section = nodeSectionEl(nodeId);
+  if (section) section.scrollIntoView({ block: 'nearest' });
+  setStatus('已调整课程顺序');
+}
+
+// 改名 / 改分类：标题就地变成输入框 + 分类下拉，回车保存、Esc 取消。
+function startNodeEdit(nodeId) {
+  const node = data.nodes.find((n) => n.id === nodeId);
+  const copy = nodeSectionEl(nodeId)?.querySelector('.doc-node-copy');
+  if (!node || !copy) return;
+  const cats = (data.categories || [])
+    .map((cat) => `<option value="${esc(cat.id)}"${cat.id === node.cat ? ' selected' : ''}>${esc(cat.name)}</option>`)
+    .join('');
+  copy.innerHTML = `
+    <input class="doc-node-name" type="text" maxlength="60" value="${esc(node.name)}" aria-label="课程名称">
+    <select class="doc-node-cat-select" aria-label="课程分类">${cats}</select>
+    <span class="doc-node-edit-hint">回车保存 · Esc 取消</span>`;
+  const input = copy.querySelector('.doc-node-name');
+  input.focus();
+  input.select();
+}
+
+function commitNodeEdit(nodeId) {
+  const node = data.nodes.find((n) => n.id === nodeId);
+  const copy = nodeSectionEl(nodeId)?.querySelector('.doc-node-copy');
+  const input = copy?.querySelector('.doc-node-name');
+  const select = copy?.querySelector('.doc-node-cat-select');
+  if (!node || !input) return;
+  const name = input.value.trim();
+  if (!name) {
+    toast('课程名不能为空');
+    input.focus();
+    return;
+  }
+  if (nameTaken(data.nodes, name, node.id)) {
+    toast('已存在同名课程');
+    input.focus();
+    return;
+  }
+  node.name = name;
+  if (select && select.value) node.cat = select.value;
+  refreshAfterStructure();
+  render();
+  toast('课程信息已更新 · 按 Ctrl+S 保存');
+}
+
+// 删除课程：连同章节、知识点与相关连线一起删；删除本身留下撤销点。
+function deleteCourse(nodeId) {
+  const node = data.nodes.find((n) => n.id === nodeId);
+  if (!node) return;
+  const total = countNote(node.note || []);
+  askConfirm({
+    title: '删除课程',
+    message: `确定删除「${node.name}」及其下 ${total} 条章节 / 知识点，以及相关连线吗？可以按 Ctrl+Z 撤销。`,
+    confirmText: '删除',
+    onConfirm: () => {
+      const result = removeNode(data, node.id);
+      data.nodes = result.nodes;
+      data.edges = result.edges;
+      // 这门课下所有笔记块作为端点的跨层级关系一并清掉。
+      const keys = new Set([node.id]);
+      const walk = (list) => {
+        for (const block of list || []) {
+          keys.add(`h:${block.id}`);
+          walk(block.children);
+        }
+      };
+      walk(node.note || []);
+      data.topicEdges = (data.topicEdges || []).filter(
+        (edge) => !edge || (!keys.has(edge.a) && !keys.has(edge.b))
+      );
+      data.categories = pruneEmptyCategories(data.categories || [], data.nodes, BUILTIN_CATEGORY_IDS).categories;
+      if (ui.focusId === node.id) ui.focusId = null;
+      refreshAfterStructure();
+      render();
+      sfx.docRemove();
+      toast('已删除课程 · 按 Ctrl+Z 可撤销');
+      setStatus('已删除课程');
+    }
+  });
+}
+
+/* ---------------------- 搜索定位 ---------------------- */
+
+let searchQuery = '';
+let searchCursor = -1;
+
+// 匹配可能落在折叠的章节里，先全部展开再定位，否则滚不过去。
+function expandAllBlocks() {
+  const blockIds = [];
+  const nodeIds = [];
+  const walk = (list) => {
+    for (const block of list || []) {
+      block.collapsed = false;
+      if (block.children && block.children.length) blockIds.push(block.id);
+      walk(block.children);
+    }
+  };
+  for (const node of data.nodes || []) {
+    nodeIds.push(node.id);
+    walk(node.note || []);
+  }
+  setAllCollapsed(blockIds, nodeIds, false);
+}
+
+function clearSearchHits() {
+  el.docBody.querySelectorAll('.doc-row.is-hit').forEach((row) => row.classList.remove('is-hit'));
+  searchCursor = -1;
+}
+
+function searchDoc(step) {
+  const query = (el.docSearch?.value || '').trim();
+  if (!query) {
+    toast('先在搜索框里输入要查找的内容');
+    return;
+  }
+  if (query !== searchQuery) {
+    searchQuery = query;
+    expandAllBlocks();
+    render();
+  }
+  const hits = Array.from(el.docBody.querySelectorAll('.doc-row')).filter((row) => {
+    const text = row.querySelector('.doc-text')?.textContent || '';
+    return text.toLowerCase().includes(query.toLowerCase());
+  });
+  if (!hits.length) {
+    clearSearchHits();
+    setStatus(`没有找到「${query}」`);
+    toast(`没有找到「${query}」`);
+    return;
+  }
+  el.docBody.querySelectorAll('.doc-row.is-hit').forEach((row) => row.classList.remove('is-hit'));
+  searchCursor = (searchCursor + step + hits.length) % hits.length;
+  const row = hits[searchCursor];
+  row.classList.add('is-hit');
+  row.scrollIntoView({ block: 'center' });
+  setStatus(`找到 ${hits.length} 条，第 ${searchCursor + 1} 条`);
 }
 
 function collapseAll(value) {
@@ -604,6 +783,19 @@ function onDocKeydown(event) {
   // 输入法合成中（拼音还没上屏）按键不处理：此时 DOM 里的字还没进数据层，
   // 一旦整体重绘就会把这一行恢复成旧内容，看起来就是「这排内容直接没了」。
   if (event.isComposing || event.keyCode === 229) return;
+  // 课程名就地编辑：回车提交、Esc 取消，不要落进下面条目编辑的逻辑。
+  const nameInput = event.target.closest ? event.target.closest('.doc-node-name') : null;
+  if (nameInput) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const section = nameInput.closest('.doc-node');
+      if (section) commitNodeEdit(section.dataset.nodeId);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      render();
+    }
+    return;
+  }
   const text = event.target.closest('.doc-text');
   if (!text) return;
   const row = text.closest('.doc-row');
@@ -703,6 +895,30 @@ function refreshAncestorRatios(row) {
 }
 
 function onDocClick(event) {
+  const nodeUp = event.target.closest('[data-node-up]');
+  if (nodeUp) {
+    event.preventDefault();
+    moveCourse(nodeUp.dataset.nodeUp, -1);
+    return;
+  }
+  const nodeDown = event.target.closest('[data-node-down]');
+  if (nodeDown) {
+    event.preventDefault();
+    moveCourse(nodeDown.dataset.nodeDown, 1);
+    return;
+  }
+  const nodeRename = event.target.closest('[data-node-rename]');
+  if (nodeRename) {
+    event.preventDefault();
+    startNodeEdit(nodeRename.dataset.nodeRename);
+    return;
+  }
+  const nodeDel = event.target.closest('[data-node-del]');
+  if (nodeDel) {
+    event.preventDefault();
+    deleteCourse(nodeDel.dataset.nodeDel);
+    return;
+  }
   const mastery = event.target.closest('[data-mastery]');
   if (mastery) {
     event.preventDefault();
@@ -743,6 +959,14 @@ function onDocClick(event) {
 }
 
 function onDocDoubleClick(event) {
+  const head = event.target.closest('.doc-node-head');
+  if (head) {
+    // 双击课程标题改名 / 改分类；点在按钮、输入框上不触发。
+    if (event.target.closest('button, input, select, a')) return;
+    const section = head.closest('.doc-node');
+    if (section) startNodeEdit(section.dataset.nodeId);
+    return;
+  }
   const handle = event.target.closest('.doc-handle');
   if (!handle) return;
   const row = handle.closest('.doc-row');
@@ -760,6 +984,9 @@ function onDocDoubleClick(event) {
 
 function onKeydownCapture(event) {
   if (!isOpen || event.key !== 'Escape') return;
+  // 搜索框 / 课程名输入框里的 Esc 只退出当前输入，不关闭整份长卷。
+  const target = event.target;
+  if (target && target.closest && (target.closest('#docSearch') || target.closest('.doc-node-name'))) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   closeGlobalDoc();
@@ -826,6 +1053,19 @@ export function bindGlobalDoc() {
   }
   el.docCollapseAll.addEventListener('click', () => collapseAll(true));
   el.docExpandAll.addEventListener('click', () => collapseAll(false));
+  if (el.docSearch) {
+    el.docSearch.addEventListener('input', () => {
+      // 输入变了就重置游标，下次回车从第一条匹配开始。
+      searchQuery = '';
+      clearSearchHits();
+      setStatus('');
+    });
+    el.docSearch.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      searchDoc(event.shiftKey ? -1 : 1);
+    });
+  }
   el.docBody.addEventListener('input', onDocInput);
   el.docBody.addEventListener('keydown', onDocKeydown);
   el.docBody.addEventListener('paste', onDocPaste);
