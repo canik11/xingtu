@@ -13,18 +13,19 @@ import {
 import { projectPoint } from './hierarchy.js';
 import { TAU } from '@starmap/core';
 
-// 课程层：3D 行星轨道。章节点在主轨道上，每章带一个倾斜的小轨道，知识点绕行。
-const ORBIT_R = 340; // 主轨道半径
-const ORBIT_TILT = 0.42; // 主轨道倾角（约 24°）
-const MOON_BASE = 46; // 小轨道基础半径
-const MOON_STEP = 7; // 每个知识点增加的小轨道半径
-const MOON_TILT = 0.61; // 小轨道倾斜角（约 35°）
-const CHAPTER_R = 340; // 兼容旧导出（章节点所在半径）
+// 课程层：3D 世界树。本课程是树干，章节是主枝，知识点是枝上叶簇，外部课程是盘根。
+const TRUNK_BASE_Y = 310; // 根颈（树干底部）
+const TRUNK_FORK_Y = -130; // 分叉点（树冠基部）
+const TRUNK_LEN = 440;
+const BRANCH_LEN = 150; // 主枝基准长度
+const BRANCH_STEP = 15; // 每个知识点增加的长度
+const BRANCH_T = 0.55; // 章节点在枝上的参数
+const CHAPTER_R = 340; // 兼容旧导出
 const POINT_CLOUD = 48;
 const POINT_R = 150;
 const SIBLING_R = 135;
-const EXTERNAL_R = 620;
-const DEPTH_R = 620;
+const EXTERNAL_R = 640;
+const DEPTH_R = 720;
 
 let focusGraph = null;
 /** 用户手动拖过的节点位置（本次会话内保留，重建关系图时不丢）。 */
@@ -64,57 +65,59 @@ function spherePoint(i, count, radius, phase = 0) {
   };
 }
 
-/** 主轨道上参数 a（弧度）对应的 3D 点。 */
-function orbitSpot(a) {
+/** 二次贝塞尔采样（局部图曲线共用）。 */
+function quadPoint(p0, c, p1, t) {
+  const u = 1 - t;
   return {
-    x: Math.cos(a) * ORBIT_R,
-    y: Math.sin(a) * ORBIT_R * Math.sin(ORBIT_TILT),
-    z: Math.sin(a) * ORBIT_R * Math.cos(ORBIT_TILT)
+    x: u * u * p0.x + 2 * u * t * c.x + t * t * p1.x,
+    y: u * u * p0.y + 2 * u * t * c.y + t * t * p1.y,
+    z: u * u * p0.z + 2 * u * t * c.z + t * t * p1.z
   };
 }
 
-/** 章节小轨道的两个基向量：u 沿主轨道切向，v 是倾斜后的轨道面法线。 */
-function moonBasis(a, i) {
-  const st = Math.sin(ORBIT_TILT);
-  const ct = Math.cos(ORBIT_TILT);
-  const ux = -Math.sin(a);
-  const uy = Math.cos(a) * st;
-  const uz = Math.cos(a) * ct;
-  const vx = 0;
-  const vy = ct;
-  const vz = -st;
-  const phi = (i % 2 === 0 ? -1 : 1) * MOON_TILT;
-  const c = Math.cos(phi);
-  const s = Math.sin(phi);
-  return {
-    ux,
-    uy,
-    uz,
-    vx: vx * c + Math.cos(a) * s,
-    vy: vy * c,
-    vz: vz * c + Math.sin(a) * s
+/** 课程层：第 i 条主枝的曲线（从分叉点向上拱起，再侧展）。 */
+function branchCurve(i, count, len) {
+  const ang = ((198 + i * 29) * Math.PI) / 180;
+  const ex = Math.cos(ang) * len;
+  const ey = Math.sin(ang) * len;
+  const nx = -Math.sin(ang);
+  const ny = Math.cos(ang);
+  const p0 = { x: 0, y: TRUNK_FORK_Y, z: 0 };
+  const ctl = {
+    x: ex * 0.5 + nx * len * 0.12,
+    y: TRUNK_FORK_Y + ey * 0.5 + ny * len * 0.12,
+    z: 0
   };
+  const end = { x: ex, y: TRUNK_FORK_Y + ey, z: 0 };
+  const pts = [];
+  for (let k = 0; k <= 16; k++) {
+    const t = k / 16;
+    const p = quadPoint(p0, ctl, end, t);
+    p.z = 22 * Math.sin(Math.PI * t);
+    pts.push(p);
+  }
+  return { pts, p0, ctl, end, nx, ny };
 }
 
-/** 小轨道上的点：绕本章节点一圈。 */
-function moonPoint(center, basis, b, r) {
-  const cb = Math.cos(b) * r;
-  const sb = Math.sin(b) * r;
-  return {
-    x: center.x + basis.ux * cb + basis.vx * sb,
-    y: center.y + basis.uy * cb + basis.vy * sb,
-    z: center.z + basis.uz * cb + basis.vz * sb
-  };
+/** 课程层：第 i 条盘根的曲线（从根颈先横铺再下扎）。 */
+function rootCurve(i, count) {
+  const ang = ((i + 0.5) / Math.max(1, count)) * Math.PI; // 0..π，世界 y 正向下
+  const ex = Math.cos(ang) * EXTERNAL_R;
+  const ey = TRUNK_BASE_Y + Math.sin(ang) * EXTERNAL_R * 0.6;
+  const p0 = { x: 0, y: TRUNK_BASE_Y, z: 0 };
+  const ctl = { x: ex * 1.15, y: TRUNK_BASE_Y + 70, z: 0 };
+  const end = { x: ex, y: ey, z: 0 };
+  const pts = [];
+  for (let k = 0; k <= 16; k++) {
+    pts.push(quadPoint(p0, ctl, end, k / 16));
+  }
+  return { pts, end };
 }
 
-/** 课程层：外部课程节点排在外轨道上。 */
+/** 章节层 / 知识点层：外部节点排在外环上。 */
 function externalPoint(i, count) {
   const a = ((i + 0.5) * TAU) / Math.max(1, count);
-  return {
-    x: Math.cos(a) * EXTERNAL_R,
-    y: Math.sin(a) * EXTERNAL_R * Math.sin(ORBIT_TILT),
-    z: Math.sin(a) * EXTERNAL_R * Math.cos(ORBIT_TILT)
-  };
+  return { x: Math.cos(a) * EXTERNAL_R, y: 0, z: Math.sin(a) * EXTERNAL_R };
 }
 
 function addNode(nodes, node) {
@@ -264,14 +267,27 @@ export function buildFocus(focusId) {
 
   if (entity.level === 1) {
     const chapters = chaptersOf(entity.id);
-    // 主轨道：一圈冷蓝色椭圆，把章节串起来。
-    const mainTrack = [];
-    for (let k = 0; k <= 48; k++) mainTrack.push(orbitSpot((k / 48) * TAU));
-    tracks.push({ kind: 'main', pts: mainTrack });
+    center.x = 0;
+    center.y = 60;
+    center.z = 0;
+
+    // 树干：本课程本身就是树干，微弯的光柱。
+    const trunkPts = [];
+    for (let k = 0; k <= 20; k++) {
+      const t = k / 20;
+      const y = TRUNK_BASE_Y + (TRUNK_FORK_Y - TRUNK_BASE_Y) * t;
+      const x = Math.sin(t * Math.PI * 1.4) * 6 + Math.sin(t * Math.PI * 2.6) * 2.5;
+      trunkPts.push({ x, y, z: 0 });
+    }
+    tracks.push({ kind: 'trunk', pts: trunkPts });
 
     chapters.forEach((chapter, i) => {
-      const a = (i * TAU) / Math.max(1, chapters.length);
-      const base = orbitSpot(a);
+      const pts = pointsOf(chapter.id);
+      const len = BRANCH_LEN + BRANCH_STEP * Math.min(pts.length, 7);
+      const curve = branchCurve(i, chapters.length, len);
+      tracks.push({ kind: 'branch', chapterId: chapter.id, pts: curve.pts });
+
+      const cp = quadPoint(curve.p0, curve.ctl, curve.end, BRANCH_T);
       const chapterNode = addNode(nodes, {
         id: chapter.id,
         entity: chapter,
@@ -279,28 +295,30 @@ export function buildFocus(focusId) {
         level: 2,
         label: trim(chapter.name, 30),
         name: chapter.name,
-        x: base.x,
-        y: base.y,
-        z: base.z,
+        x: cp.x,
+        y: cp.y,
+        z: cp.z,
         r: 7.4
       });
       addEdge(edges, edgeMap, center, chapterNode, '', 'hierarchy');
 
-      // 每章一个倾斜的小轨道，知识点像卫星一样绕在本章节点周围。
-      const basis = moonBasis(a, i);
-      const pts = pointsOf(chapter.id);
-      const moonR = MOON_BASE + MOON_STEP * Math.min(pts.length, 7);
-      const track = [];
-      for (let s = 0; s <= 24; s++) {
-        track.push(moonPoint(base, basis, (s / 24) * TAU, moonR));
-      }
-      tracks.push({ kind: 'moon', chapterId: chapter.id, pts: track });
-
-      const baseB = pts.length <= 1 ? -Math.PI / 2 : 0;
+      // 知识点沿枝两侧排开，像叶簇。
       pts.forEach((point, j) => {
-        const b = baseB + (j * TAU) / Math.max(1, pts.length);
-        const q = moonPoint(base, basis, b, moonR);
-        addPointNode(nodes, edges, edgeMap, chapterNode, point, q.x, q.y, q.z, 16);
+        const t = 0.5 + (0.44 * (j + 0.5)) / Math.max(1, pts.length);
+        const q = quadPoint(curve.p0, curve.ctl, curve.end, t);
+        const side = j % 2 === 0 ? 1 : -1;
+        const off = 20 + (j % 3) * 6;
+        addPointNode(
+          nodes,
+          edges,
+          edgeMap,
+          chapterNode,
+          point,
+          q.x + curve.nx * off * side,
+          q.y + curve.ny * off * side,
+          q.z,
+          16
+        );
       });
     });
   } else if (entity.level === 2) {
@@ -388,14 +406,24 @@ export function buildFocus(focusId) {
     }
   }
 
-  // 外部课程统一排到外环，避免不同来路的外部节点叠在一起。
+  // 外部课程排在盘根末端：根须从根颈铺开，节点落在根梢。
   const extNodes = [...externals.values()];
-  extNodes.forEach((n, i) => {
-    const q = externalPoint(i, extNodes.length);
-    n.x = q.x;
-    n.y = q.y;
-    n.z = q.z;
-  });
+  if (entity.level === 1) {
+    extNodes.forEach((n, i) => {
+      const root = rootCurve(i, extNodes.length);
+      tracks.push({ kind: 'root', chapterId: n.id, pts: root.pts });
+      n.x = root.end.x;
+      n.y = root.end.y;
+      n.z = root.end.z;
+    });
+  } else {
+    extNodes.forEach((n, i) => {
+      const q = externalPoint(i, extNodes.length);
+      n.x = q.x;
+      n.y = q.y;
+      n.z = q.z;
+    });
+  }
 
   for (const node of nodes) {
     const saved = manualPositions.get(positionKey(entity.id, node.id));

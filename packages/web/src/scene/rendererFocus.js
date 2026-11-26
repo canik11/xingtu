@@ -70,6 +70,7 @@ export function drawFocus(ctx, t, dt) {
   if (!graph) return;
 
   drawTracks(ctx, graph);
+  drawMotes(ctx, graph);
   drawEdges(ctx, t, graph);
   const ordered = drawOrder(graph);
   drawHalos(ctx, t, graph, ordered);
@@ -80,11 +81,12 @@ export function drawFocus(ctx, t, dt) {
   drawGrain(ctx);
 }
 
-/** 课程层轨道环：主轨道用冷蓝色，每章的小轨道用章节色。 */
+/** 世界树的树干 / 枝 / 盘根：冷蓝发光曲线，树干最粗，根须偏青绿。 */
 function drawTracks(ctx, graph) {
   if (!graph.tracks || !graph.tracks.length) return;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
+  const scale = Math.max(0.7, cam.scale * 0.95);
   for (const track of graph.tracks) {
     const pts = track.pts.map((q) => {
       const p = projectFocusNode(q);
@@ -94,22 +96,64 @@ function drawTracks(ctx, graph) {
     let rgb;
     let alpha;
     let width;
-    if (track.kind === 'main') {
-      rgb = [116, 158, 226];
-      alpha = 0.2;
-      width = 1.3;
+    if (track.kind === 'trunk') {
+      rgb = [190, 228, 255];
+      alpha = 0.46;
+      width = 3.2;
+    } else if (track.kind === 'root') {
+      rgb = [96, 200, 176];
+      alpha = 0.32;
+      width = 1.2;
     } else {
       const chapter = graph.byId.get(track.chapterId);
-      rgb = chapter ? masteryRgb(chapter.entity) : [170, 150, 250];
-      alpha = 0.26;
-      width = 1.0;
+      rgb = chapter ? masteryRgb(chapter.entity) : [126, 206, 255];
+      alpha = 0.38;
+      width = 1.5;
     }
-    ctx.strokeStyle = rgba(rgb, alpha);
-    ctx.lineWidth = width;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.shadowColor = rgba(rgb, 0.5);
+    ctx.shadowBlur = track.kind === 'trunk' ? 18 : 12;
+    ctx.strokeStyle = rgba(rgb, alpha);
+    ctx.lineWidth = width * scale;
     ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(rgb.map((v) => Math.min(255, v + 40)), alpha * 0.55);
+    ctx.lineWidth = width * scale * 0.45;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 树冠叶雾：沿枝撒一圈小光点，让树冠有蓬松的发光感。 */
+function drawMotes(ctx, graph) {
+  if (!graph.tracks || !graph.tracks.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const track of graph.tracks) {
+    if (track.kind !== 'branch') continue;
+    for (let i = 2; i < track.pts.length - 1; i += 2) {
+      const q = track.pts[i];
+      const p = projectFocusNode(q);
+      const s = worldToScreen(p.x, p.y);
+      for (let k = 0; k < 2; k++) {
+        const seed = hashStr(`${track.chapterId}|${i}|${k}`) % 1000;
+        const a = (seed / 1000) * TAU;
+        const rr = (10 + (seed % 21)) * cam.scale;
+        const ox = Math.cos(a) * rr;
+        const oy = Math.sin(a) * rr * 0.85;
+        const rad = (1.4 + (seed % 6) * 0.45) * cam.scale;
+        const g = ctx.createRadialGradient(s.x + ox, s.y + oy, 0, s.x + ox, s.y + oy, rad * 3.4);
+        g.addColorStop(0, rgba([196, 240, 255], 0.34));
+        g.addColorStop(0.55, rgba([120, 200, 255], 0.1));
+        g.addColorStop(1, rgba([120, 200, 255], 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(s.x + ox, s.y + oy, rad * 3.4, 0, TAU);
+        ctx.fill();
+      }
+    }
   }
   ctx.restore();
 }
