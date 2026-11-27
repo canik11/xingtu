@@ -12,6 +12,7 @@ import {
   getEntity,
   pointsOf,
   chaptersOf,
+  childrenOf,
   pathOf
 } from './outline.js';
 import { projectPoint } from './hierarchy.js';
@@ -387,15 +388,16 @@ export function buildFocus(focusId) {
     ring: 'center'
   });
 
-  // 内环：课程 → 章节、章节 → 知识点、知识点 → 同章兄弟。
+  // 内环：课程 → 章节、章节 → 知识点、知识点 → 它的下一级知识点。
+  // 最底层的知识点没有子级，环就应该是空的；绝不能拿同章节的其他知识点来顶替，
+  // 那会把同级节点画成子节点。
   let ringEntities = [];
   if (entity.level === 1) {
     ringEntities = chaptersOf(entity.id);
   } else if (entity.level === 2) {
     ringEntities = pointsOf(entity.id);
   } else {
-    const chapter = getEntity(entity.parentId);
-    ringEntities = chapter ? pointsOf(chapter.id).filter((p) => p.id !== entity.id) : [];
+    ringEntities = childrenOf(entity.id);
   }
 
   const ringNodes = [];
