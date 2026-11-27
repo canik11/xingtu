@@ -240,7 +240,7 @@ function drawEdges(ctx, t, graph) {
     if (alpha <= 0.004) continue;
     const goldEdge = edgeIsMastered(e.pa.entity, e.pb.entity);
     const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-    const rgb = petal ? PETAL_RGB : edgeRgb;
+    const rgb = edgeRgb;
     const dashed = e.pa.kind === 'external' || e.pb.kind === 'external';
     const glowWidth = active ? 8 : 5.2;
     const glowAlpha = Math.min(1, goldEdge ? Math.min(0.3, alpha * 0.24) : alpha * 0.16);

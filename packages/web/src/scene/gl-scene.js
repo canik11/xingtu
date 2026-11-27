@@ -619,7 +619,7 @@ class WebGLScene {
       if (alpha <= 0.004) continue;
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-      const color = petalNode ? 0xc69eff : rgbHex(edgeRgb);
+      const color = rgbHex(edgeRgb);
       const glowWidth = petalNode ? 6 : active ? 8 : 5.2;
       const mainWidth = active ? 1.45 : 0.95;
       const glowAlpha = Math.min(1, gold ? Math.min(0.3, alpha * 0.24) : alpha * 0.16);

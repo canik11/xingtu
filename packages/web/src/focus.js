@@ -280,16 +280,44 @@ export function setOpenChapter(id) {
   return target;
 }
 
-/** 滚轮切换：dir=1 下一章，dir=-1 上一章。 */
+/** 滚轮切换：dir=1 下一章，dir=-1 上一章；首尾相接循环滚动。 */
 export function cycleOpenChapter(dir) {
   const graph = getFocus();
   if (!graph || graph.level !== 1) return null;
   const ring = graph.ringNodes;
   if (!ring.length) return null;
   const cur = Math.max(0, ring.findIndex((n) => n.id === graph.openId));
-  const next = ring[clamp(cur + (dir >= 0 ? 1 : -1), 0, ring.length - 1)];
+  const next = ring[(cur + (dir >= 0 ? 1 : -1) + ring.length) % ring.length];
   if (!next) return null;
   setOpenChapter(next.id);
+  return next;
+}
+
+/**
+ * 滚轮在当前选中的那一圈里循环切换：章节环、知识点环、外环都能走。
+ * 首尾相接，不会卡在边界上。
+ */
+export function cycleFocusSelection(dir) {
+  const graph = getFocus();
+  if (!graph) return null;
+  const sel = ui.selection ? graph.byId.get(ui.selection) : null;
+  const step = dir >= 0 ? 1 : -1;
+  let list = null;
+  if (!sel || sel.ring === 'center' || sel.ring === 'ring') {
+    list = graph.ringNodes;
+  } else if (sel.ring === 'petal') {
+    list = graph.nodes
+      .filter((n) => n.ring === 'petal' && n.chapterId === sel.chapterId)
+      .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
+  } else if (sel.ring === 'outer') {
+    list = graph.outerNodes;
+  }
+  if (!list || !list.length) return null;
+  let idx = list.findIndex((n) => n.id === (sel ? sel.id : ''));
+  if (idx < 0) idx = step > 0 ? -1 : list.length;
+  const next = list[(idx + step + list.length) % list.length];
+  if (!next) return null;
+  if (graph.level === 1 && next.ring === 'ring') setOpenChapter(next.id);
   return next;
 }
 

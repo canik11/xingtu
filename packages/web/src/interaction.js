@@ -9,7 +9,7 @@ import { openPanel, closePanel, selectNode, isPanelOpen } from './ui/panel.js';
 import { isAddOpen } from './ui/add-modal.js';
 import { nodeAt3D, rotateScene, rotateFocus, moveSphereNode } from './hierarchy.js';
 import { enterLocal, back } from './navigation.js';
-import { nodeAtFocus, edgeAtFocus, fitFocus, moveFocusNode, projectFocusNode, setOpenChapter, cycleOpenChapter, getFocus } from './focus.js';
+import { nodeAtFocus, edgeAtFocus, fitFocus, moveFocusNode, projectFocusNode, setOpenChapter, cycleOpenChapter, cycleFocusSelection, getFocus } from './focus.js';
 import * as sfx from './audio/sfx.js';
 
 /** 选中一颗星时按它的层级和屏幕位置发声。 */
@@ -325,10 +325,10 @@ export function bindInteraction() {
       e.preventDefault();
       const graph = ui.level === 'local' ? getFocus() : null;
       const sel = graph && ui.selection ? graph.byId.get(ui.selection) : null;
-      // 只有先点中某个章节节点，滚轮才用来切换展开的那一章；
+      // 选中任意一圈的节点后，滚轮就在那一圈里循环切换（首尾相接）；
       // 没选中节点时滚轮仍是缩放视图，方便凑近看细节。
-      if (graph && graph.level === 1 && graph.ringCount > 1 && sel && sel.ring === 'ring') {
-        const node = cycleOpenChapter(e.deltaY > 0 ? 1 : -1);
+      if (graph && sel) {
+        const node = cycleFocusSelection(e.deltaY > 0 ? 1 : -1);
         if (node) {
           ui.selection = node.id;
           playSelect(node, e.clientX);
