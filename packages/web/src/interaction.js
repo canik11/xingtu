@@ -326,8 +326,8 @@ export function bindInteraction() {
       const graph = ui.level === 'local' ? getFocus() : null;
       const sel = graph && ui.selection ? graph.byId.get(ui.selection) : null;
       // 选中任意一圈的节点后，滚轮就在那一圈里循环切换（首尾相接）；
-      // 没选中节点时滚轮仍是缩放视图，方便凑近看细节。
-      if (graph && sel) {
+      // 选中中心节点或没选中时滚轮仍是缩放视图，方便凑近看细节、放大显示标签。
+      if (graph && sel && sel.ring !== 'center') {
         const node = cycleFocusSelection(e.deltaY > 0 ? 1 : -1);
         if (node) {
           ui.selection = node.id;

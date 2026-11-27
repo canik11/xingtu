@@ -321,6 +321,41 @@ export function cycleFocusSelection(dir) {
   return next;
 }
 
+/** 缩放放大到这个倍数以上，局部图才把所有节点名字都显示出来。 */
+export const LABEL_FULL_SCALE = 1.6;
+
+let labelStateCache = { key: '', value: null };
+
+/**
+ * 标签与高亮的可见集合：
+ * - all：放大到 LABEL_FULL_SCALE 以上，全部显示；
+ * - hot：选中节点 + 它所在的那一圈 + 与它直接相连的节点（这些保持亮、显示名字）。
+ * 选中中心节点（刚进入课程时）不算"选中某个节点"，只显示中心标题。
+ */
+export function focusLabelState(graph, scale) {
+  const selId = graph && ui.selection ? ui.selection : '';
+  const key = `${selId}|${Math.round((scale || 0) * 20)}|${graph ? graph.nodes.length : 0}|${graph ? graph.born : 0}`;
+  if (labelStateCache.key === key) return labelStateCache.value;
+  const all = scale >= LABEL_FULL_SCALE;
+  const sel = graph && ui.selection ? graph.byId.get(ui.selection) : null;
+  const hot = new Set();
+  if (sel && graph && sel.ring !== 'center') {
+    hot.add(sel.id);
+    for (const n of graph.nodes) {
+      if (n.ring !== sel.ring) continue;
+      if (sel.ring === 'petal' && n.chapterId !== sel.chapterId) continue;
+      hot.add(n.id);
+    }
+    for (const e of graph.edges) {
+      if (e.a === sel.id) hot.add(e.b);
+      else if (e.b === sel.id) hot.add(e.a);
+    }
+  }
+  const value = { all, hot, sel: sel && sel.ring !== 'center' ? sel : null };
+  labelStateCache = { key, value };
+  return value;
+}
+
 /**
  * 构建局部 3D 关系图。
  * @param {string} focusId 课程 id 或 `h:<blockId>`

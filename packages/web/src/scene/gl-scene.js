@@ -5,7 +5,7 @@ import { cam, ui, view } from '../state.js';
 import { MAX_SCALE, worldToScreen } from '../camera.js';
 import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet } from '../hierarchy.js';
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
-import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
@@ -656,6 +656,13 @@ class WebGLScene {
 
     const hover = hoveredId();
     const compact = graph.level >= 2;
+    const labelState = focusLabelState(graph, cam.scale);
+    const showLabelFor = (n) =>
+      labelState.all ||
+      !n ||
+      n.ring === 'center' ||
+      n.id === hover ||
+      (labelState.sel && labelState.hot.has(n.id));
     const ordered = graph.nodes.slice().sort((a, b) => (depths.get(a.id) || 0) - (depths.get(b.id) || 0));
     this.usedNodes.clear();
     const placed = [];
@@ -670,22 +677,26 @@ class WebGLScene {
       const selected = n.id === ui.selection || n.id === hover;
       const external = n.kind === 'external';
       let dim = (0.42 + depth * 0.58) * age * appear;
-      // 选中某节点后：它自己最亮，直接相关的明显提亮，其余压暗。
+      // 选中某节点后：它自己最亮，同圈与直接相连的也保持亮，其余压暗。
       // 选中中心课程时不压暗也不额外提亮任何节点——整张局部图都是这门课的内容。
       if (ui.selection) {
+        const hot = labelState.hot.has(n.id);
         if (n.id === ui.selection) dim = Math.min(1, dim * 1.3);
-        else if (ui.selection !== graph.center.id) dim *= adjacency.has(n.id) ? 1.25 : 0.28;
-        else dim *= adjacency.has(n.id) ? 1.15 : 1;
+        else if (ui.selection !== graph.center.id) dim *= hot ? 1.15 : 0.28;
+        else dim *= hot ? 1.15 : 1;
       }
       const rgb = masteryRgb(n.entity);
       this.drawNode(n.id, p.x, p.y, rad, depth, clamp(dim, 0, 1), selected, n.id === hover, rgb, 1, n.kind === 'point', false, t, style.nodeBrightness, compact ? 0.7 : 1, style.nodeStarSize);
-      this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);
+      if (showLabelFor(n)) {
+        this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);
+      }
       if (n.id === ui.selection) this.drawRings(p.x, p.y, rad, rgb, true, t, compact);
     }
     // 关系标签和星海一致：沿线方向旋转、0.78 透明度。局部图外环很小，标签直接压在
     // 外环节点名字的位置上，节点名会被 placed 推到下一行，读起来是「课程名 / 关系」两行。
     for (const item of edgeLabels) {
       if (item.external && item.node) {
+        if (!showLabelFor(item.node)) continue;
         const p = positions.get(item.node.id);
         if (!p) continue;
         const angle = item.node.angle ?? 0;

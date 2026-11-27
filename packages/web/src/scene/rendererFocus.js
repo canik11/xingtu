@@ -6,7 +6,7 @@ import { cam, view, ui } from '../state.js';
 import { worldToScreen } from '../camera.js';
 import { drawSpace, drawVignette, drawGrain } from './space.js';
 import { drawAmbient } from './ambient.js';
-import { getFocus, projectFocusNode, focusOrbitScreen, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
 
@@ -49,25 +49,13 @@ function sideOf(n) {
 
 function dimOf(n) {
   const depthFade = 0.42 + depthOf(n) * 0.58;
-  if (!ui.selection) return depthFade;
-  if (ui.selection === n.id) return Math.min(1, depthFade * 1.3);
   const graph = getFocus();
-  if (!graph) return depthFade;
-  // 选中中心课程时只把章节主干略微提亮，不压暗其他节点。
-  if (ui.selection === graph.center.id) {
-    for (const e of graph.edges) {
-      if ((e.a === ui.selection && e.b === n.id) || (e.b === ui.selection && e.a === n.id)) {
-        return Math.min(1, depthFade * 1.15);
-      }
-    }
-    return depthFade;
-  }
-  for (const e of graph.edges) {
-    if ((e.a === ui.selection && e.b === n.id) || (e.b === ui.selection && e.a === n.id)) {
-      return Math.min(1, depthFade * 1.25);
-    }
-  }
-  return 0.28 * depthFade;
+  if (!graph || !ui.selection) return depthFade;
+  if (ui.selection === n.id) return Math.min(1, depthFade * 1.3);
+  // 选中节点所在的那一圈、以及和它直接相连的节点都保持亮；其余压暗。
+  const { hot } = focusLabelState(graph, cam.scale);
+  if (ui.selection === graph.center.id) return hot.has(n.id) ? Math.min(1, depthFade * 1.15) : depthFade;
+  return hot.has(n.id) ? Math.min(1, depthFade * 1.15) : 0.28 * depthFade;
 }
 
 function screenPos(n) {
@@ -433,9 +421,13 @@ function drawLabels(ctx, t, graph, ordered) {
   ctx.fillStyle = rgba(masteryRgb(center.entity), 0.98 * age);
   ctx.fillText(center.label, cp.x, cy);
 
+  const state = focusLabelState(getFocus(), cam.scale);
   for (const n of ordered) {
     if (n.id === center.id) continue;
     if (n.show === false) continue;
+    // 默认只显示中心标题；放大到 LABEL_FULL_SCALE 以上，或选中节点后
+    // （它所在的那一圈 + 直接相连的节点）才显示名字。
+    if (!state.all && !isHovered(n) && !(state.sel && state.hot.has(n.id))) continue;
     const fade = fadeOf(n);
     if (fade <= 0.04) continue;
     const p = screenPos(n);
