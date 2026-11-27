@@ -6,6 +6,10 @@ import { data } from './store.js';
 export const MIN_SCALE = 0.3;
 export let MAX_SCALE = 3.0;
 
+// 整图适配时的留白系数：内容约占可视区的 60%，不顶满屏幕。
+// 所有"一进来自动取景"的地方都乘它，保证各视图观感统一。
+export const VIEW_FILL = 0.8;
+
 /** 画质设置里的渲染倍率上限：改变时同步影响缩放上限。 */
 export function setMaxScale(value) {
   const next = clamp(Number(value) || 3.0, 1.2, 3.0);
@@ -64,7 +68,7 @@ export function fitView(nodes, animate = true) {
   const bh = Math.max(320, maxY - minY);
   const availW = Math.max(220, view.w - padL - padR);
   const availH = Math.max(220, view.h - padT - padB);
-  const scale = clamp(Math.min(availW / bw, availH / bh), MIN_SCALE, 1.35);
+  const scale = clamp(Math.min(availW / bw, availH / bh) * VIEW_FILL, 0.2, 1.35);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   // 与单文件旧版一致：内容中心对齐到扣除 padding 后的可视区中心
@@ -147,7 +151,7 @@ export function focusLocalNode(node, animate = true) {
   const bh = Math.max(320, maxY - minY);
   const availW = Math.max(220, W - padL - padR);
   const availH = Math.max(220, view.h - padT - padB);
-  const scale = clamp(Math.min(availW / bw, availH / bh), 0.6, 1.08);
+  const scale = clamp(Math.min(availW / bw, availH / bh) * VIEW_FILL, 0.42, 1.08);
   const sx = padL + availW / 2;
   const sy = padT + availH / 2;
   animateTo(node.x - (sx - W / 2) / scale, node.y - (sy - view.h / 2) / scale, scale, animate);
@@ -177,7 +181,7 @@ export function fitFocusView(nodes, animate = true) {
   const bh = Math.max(420, maxY - minY);
   const availW = Math.max(220, view.w - padL - padR);
   const availH = Math.max(220, view.h - padT - padB);
-  const scale = clamp(Math.min(availW / bw, availH / bh), 0.28, 1.2);
+  const scale = clamp(Math.min(availW / bw, availH / bh) * VIEW_FILL, 0.2, 1.2);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   const targetScreenX = padL + availW / 2;
@@ -202,7 +206,7 @@ export function center3DScene(animate = true, radius = 300) {
   // 非球形骨架半径更大，用更大的视半径换算，再轻微推近，让形状铺满视野。
   const shaped = !!ui.shape && ui.shape !== 'sphere';
   const viewR = shaped ? 392 : 300;
-  let scale = radius > 300 ? clamp((base * viewR) / radius, 0.36, 1.32) : base;
+  let scale = radius > 300 ? clamp((base * viewR) / radius, 0.28, 1.32) : base;
   if (shaped) scale = clamp(scale * 1.05, 0.4, 1.9);
   const cx = reserve / (2 * scale);
   const cy = (view.h * 0.02) / scale;
