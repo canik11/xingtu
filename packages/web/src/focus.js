@@ -331,8 +331,9 @@ let labelStateCache = { key: '', value: null };
 
 /**
  * 标签与高亮的可见集合：
- * - all：放大到 LABEL_FULL_SCALE 以上，全部显示；
- * - hot：选中节点 + 它所在的那一圈 + 与它直接相连的节点（这些保持亮、显示名字）。
+ * - all：当前缩放是否达到全显阈值（仅供其它显示逻辑参考，标签不再因它整圈铺开）；
+ * - hot：选中节点 + 它所在的那一圈 + 与它直接相连的节点，用于压暗/提亮；
+ * 具体某个节点是否显示名字由 focusLabelVisible() 决定：中心常显，其余悬停/选中才显示。
  * 选中中心节点（刚进入课程时）不算"选中某个节点"，只显示中心标题。
  */
 export function focusLabelState(graph, scale) {
@@ -361,17 +362,15 @@ export function focusLabelState(graph, scale) {
 
 /**
  * 某个局部图节点此刻是否显示名字：
- * - 中心标题常显；
- * - 外环（跨条目的外部关系）只在悬停或选中它时显示，不再默认铺一整圈名字；
- * - 内环 / 知识环沿用放大全显与「选中节点所在圈」的规则。
+ * 只有中心标题常显；其余每一圈（内环 / 知识环 / 外环）都只在悬停或选中该节点时显示，
+ * 不再随缩放或「选中某一圈」把整圈名字铺开。
  */
 export function focusLabelVisible(state, node, hoveredId) {
   if (!node) return false;
-  const s = state || {};
   if (node.ring === 'center') return true;
   if (hoveredId && node.id === hoveredId) return true;
-  if (node.ring === 'outer') return !!(s.sel && s.sel.id === node.id);
-  return !!(s.all || (s.sel && s.hot && s.hot.has(node.id)));
+  const sel = state && state.sel;
+  return !!(sel && sel.id === node.id);
 }
 
 /**
