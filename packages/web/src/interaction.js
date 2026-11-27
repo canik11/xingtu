@@ -57,7 +57,7 @@ function openFocusNode(node) {
   } else if (entity.level === 2) {
     enterLocal(entity.id, { from3D: false, openSidebar: true, origin });
   } else if (entity.id !== ui.focusId) {
-    // 三级知识点：进入以它为中心的同章关系图，和章节下钻保持一致。
+    // 三级知识点：进入以它为中心的下级关系图；没有下级条目时就只剩它自己。
     enterLocal(entity.id, { from3D: false, openSidebar: true, origin });
   } else {
     openPanel(entity.id);
