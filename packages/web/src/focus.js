@@ -360,6 +360,21 @@ export function focusLabelState(graph, scale) {
 }
 
 /**
+ * 某个局部图节点此刻是否显示名字：
+ * - 中心标题常显；
+ * - 外环（跨条目的外部关系）只在悬停或选中它时显示，不再默认铺一整圈名字；
+ * - 内环 / 知识环沿用放大全显与「选中节点所在圈」的规则。
+ */
+export function focusLabelVisible(state, node, hoveredId) {
+  if (!node) return false;
+  const s = state || {};
+  if (node.ring === 'center') return true;
+  if (hoveredId && node.id === hoveredId) return true;
+  if (node.ring === 'outer') return !!(s.sel && s.sel.id === node.id);
+  return !!(s.all || (s.sel && s.hot && s.hot.has(node.id)));
+}
+
+/**
  * 构建局部 3D 关系图。
  * @param {string} focusId 课程 id 或 `h:<blockId>`
  */

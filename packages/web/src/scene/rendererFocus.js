@@ -6,7 +6,7 @@ import { cam, view, ui } from '../state.js';
 import { worldToScreen } from '../camera.js';
 import { drawSpace, drawVignette, drawGrain } from './space.js';
 import { drawAmbient } from './ambient.js';
-import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
 
@@ -425,9 +425,9 @@ function drawLabels(ctx, t, graph, ordered) {
   for (const n of ordered) {
     if (n.id === center.id) continue;
     if (n.show === false) continue;
-    // 默认只显示中心标题；放大到 LABEL_FULL_SCALE 以上，或选中节点后
-    // （它所在的那一圈 + 直接相连的节点）才显示名字。
-    if (!state.all && !isHovered(n) && !(state.sel && state.hot.has(n.id))) continue;
+    // 默认只显示中心标题；外环节点悬停/选中才显示名字，
+    // 内环与知识环放大到 LABEL_FULL_SCALE 以上、或选中某节点后（它所在的那一圈 + 直接相连）才显示名字。
+    if (!focusLabelVisible(state, n, ui.hover && ui.hover.id)) continue;
     const fade = fadeOf(n);
     if (fade <= 0.04) continue;
     const p = screenPos(n);

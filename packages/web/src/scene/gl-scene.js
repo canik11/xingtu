@@ -5,7 +5,7 @@ import { cam, ui, view } from '../state.js';
 import { MAX_SCALE, worldToScreen } from '../camera.js';
 import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet } from '../hierarchy.js';
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
-import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
+import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
@@ -657,12 +657,7 @@ class WebGLScene {
     const hover = hoveredId();
     const compact = graph.level >= 2;
     const labelState = focusLabelState(graph, cam.scale);
-    const showLabelFor = (n) =>
-      labelState.all ||
-      !n ||
-      n.ring === 'center' ||
-      n.id === hover ||
-      (labelState.sel && labelState.hot.has(n.id));
+    const showLabelFor = (n) => focusLabelVisible(labelState, n, hover);
     const ordered = graph.nodes.slice().sort((a, b) => (depths.get(a.id) || 0) - (depths.get(b.id) || 0));
     this.usedNodes.clear();
     const placed = [];
