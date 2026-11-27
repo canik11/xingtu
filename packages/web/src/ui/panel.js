@@ -212,7 +212,9 @@ export function updateDock() {
     const relCount = entity.level === 1
       ? course ? index.edgesOf(course.id).length : 0
       : topicEdgesFor(entity.id).length;
-    el.dockName.textContent = entity.name;
+    // 名称里可能有 $公式$：底部卡片是 HTML，直接交给 KaTeX 排版。
+    if (entity.name && hasRichText(entity.name)) el.dockName.innerHTML = renderRichText(entity.name);
+    else el.dockName.textContent = entity.name;
     el.dockMeta.textContent =
       entity.level === 1
         ? `${cat ? cat.name : '未分类'} · ${relCount} 条关联 · ${course ? course.noteCount || 0 : 0} 条笔记`

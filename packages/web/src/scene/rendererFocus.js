@@ -9,9 +9,12 @@ import { drawAmbient } from './ambient.js';
 import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
+import { hasMathLabel, stripMathDelimiters, mathLabelOf, renderLabelCanvas } from '../math/label-math.js';
 
 const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
+/** 公式标签统一按这个字号拍位图，显示时再按实际字号缩放（与 gl-scene 保持一致）。 */
+const MATH_LABEL_SIZE = 16;
 
 // 内环 / 知识环 / 外环各自的光色。
 const RING_RGB = [128, 178, 244];
@@ -409,17 +412,37 @@ function drawLabels(ctx, t, graph, ordered) {
   const centerSize = 14.5;
   ctx.font = `600 ${centerSize}px ${FONT}`;
   ctx.textAlign = 'center';
-  const cw = ctx.measureText(center.label).width;
+  const centerRgb = masteryRgb(center.entity);
+  const centerTint = (centerRgb[0] << 16) | (centerRgb[1] << 8) | centerRgb[2];
+  const centerMath = hasMathLabel(center.label) ? mathLabelOf(center.label, MATH_LABEL_SIZE, '600', centerTint) : null;
+  if (!centerMath && hasMathLabel(center.label)) {
+    void renderLabelCanvas(center.label, {
+      size: MATH_LABEL_SIZE,
+      weight: '600',
+      color: `#${centerTint.toString(16).padStart(6, '0')}`
+    });
+  }
+  const centerK = centerSize / MATH_LABEL_SIZE;
+  const centerText = hasMathLabel(center.label) && !centerMath ? stripMathDelimiters(center.label) : center.label;
+  const centerW = centerMath
+    ? (centerMath.__cssWidth || centerMath.width) * centerK
+    : ctx.measureText(centerText).width;
+  const centerH = centerMath ? (centerMath.__cssHeight || centerMath.height) * centerK : centerSize;
+  const cw = centerW;
   const cy = cp.y + radiusOf(center) + 20;
   placed.push({ x: cp.x - cw / 2, y: cy - centerSize / 2, w: cw, h: centerSize + 4 });
-  ctx.shadowColor = 'rgba(3,8,18,.9)';
-  ctx.shadowBlur = 8;
-  ctx.strokeStyle = 'rgba(3,8,18,.75)';
-  ctx.lineWidth = 3;
-  ctx.strokeText(center.label, cp.x, cy);
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = rgba(masteryRgb(center.entity), 0.98 * age);
-  ctx.fillText(center.label, cp.x, cy);
+  if (centerMath) {
+    ctx.drawImage(centerMath, cp.x - centerW / 2, cy - centerH / 2, centerW, centerH);
+  } else {
+    ctx.shadowColor = 'rgba(3,8,18,.9)';
+    ctx.shadowBlur = 8;
+    ctx.strokeStyle = 'rgba(3,8,18,.75)';
+    ctx.lineWidth = 3;
+    ctx.strokeText(centerText, cp.x, cy);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = rgba(masteryRgb(center.entity), 0.98 * age);
+    ctx.fillText(centerText, cp.x, cy);
+  }
 
   const state = focusLabelState(getFocus(), cam.scale);
   for (const n of ordered) {
@@ -464,7 +487,23 @@ function drawLabels(ctx, t, graph, ordered) {
     // 知识点名普遍很长：沿环排开时统一截断，保证相邻两个不打架。
     let text = n.label;
     if (petal && text.length > 10) text = `${text.slice(0, 9)}…`;
-    const w = ctx.measureText(text).width;
+    // 含公式的名字走「拍好的位图」，和 WebGL 那条路径保持同一套缓存。
+    const labelWeight = selected || n.ring === 'center' ? '600' : '400';
+    const labelRgb = masteryRgb(n.entity);
+    const labelTint = (labelRgb[0] << 16) | (labelRgb[1] << 8) | labelRgb[2];
+    const mathCanvas = hasMathLabel(text) ? mathLabelOf(text, MATH_LABEL_SIZE, labelWeight, labelTint) : null;
+    if (!mathCanvas && hasMathLabel(text)) {
+      void renderLabelCanvas(text, {
+        size: MATH_LABEL_SIZE,
+        weight: labelWeight,
+        color: `#${labelTint.toString(16).padStart(6, '0')}`
+      });
+    }
+    const shown = hasMathLabel(text) && !mathCanvas ? stripMathDelimiters(text) : text;
+    const mathK = size / MATH_LABEL_SIZE;
+    const mathW = mathCanvas ? (mathCanvas.__cssWidth || mathCanvas.width) * mathK : 0;
+    const mathH = mathCanvas ? (mathCanvas.__cssHeight || mathCanvas.height) * mathK : 0;
+    const w = mathCanvas ? mathW : ctx.measureText(shown).width;
     let x;
     let y;
     if (petal) {
@@ -505,14 +544,23 @@ function drawLabels(ctx, t, graph, ordered) {
     placed.push({ x: boxX, y: y - size / 2, w, h: size + (showMeta ? 13 : 2) });
 
     ctx.textAlign = align;
-    ctx.shadowColor = 'rgba(3,8,18,.9)';
-    ctx.shadowBlur = 7;
-    ctx.strokeStyle = `rgba(3,8,18,${0.72 * dim})`;
-    ctx.lineWidth = 3;
-    ctx.strokeText(text, x, y);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = rgba(masteryRgb(n.entity), (selected ? 0.98 : external ? 0.66 : 0.8) * dim);
-    ctx.fillText(text, x, y);
+    if (mathCanvas) {
+      // 位图自带颜色与描边，只按亮度调透明度。
+      const mx = side > 0 ? x : side < 0 ? x - mathW : x - mathW / 2;
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = (selected ? 0.98 : external ? 0.66 : 0.8) * dim;
+      ctx.drawImage(mathCanvas, mx, y - mathH / 2, mathW, mathH);
+      ctx.globalAlpha = prevAlpha;
+    } else {
+      ctx.shadowColor = 'rgba(3,8,18,.9)';
+      ctx.shadowBlur = 7;
+      ctx.strokeStyle = `rgba(3,8,18,${0.72 * dim})`;
+      ctx.lineWidth = 3;
+      ctx.strokeText(shown, x, y);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = rgba(masteryRgb(n.entity), (selected ? 0.98 : external ? 0.66 : 0.8) * dim);
+      ctx.fillText(shown, x, y);
+    }
 
     if (showMeta) {
       ctx.font = `400 9px ${FONT}`;

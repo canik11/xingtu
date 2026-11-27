@@ -1,5 +1,5 @@
 // WebGL 场景：星轨 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
-import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
+import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import { TAU, clamp, mod } from '@starmap/core';
 import { cam, ui, view } from '../state.js';
 import { MAX_SCALE, worldToScreen } from '../camera.js';
@@ -10,6 +10,7 @@ import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, mast
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
 import { transitionAt, transitionPoint, coverRadius, endTransition } from './transition.js';
+import { hasMathLabel, stripMathDelimiters, mathLabelOf, mathLabelKey, renderLabelCanvas } from '../math/label-math.js';
 import { quality } from '../quality.js';
 import {
   coreTexture,
@@ -23,6 +24,8 @@ import {
 const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
 const LABEL_SCALE = 0.85;
+/** 公式标签统一按这个字号拍位图，显示时再按实际字号缩放。 */
+const MATH_RENDER_SIZE = 16;
 
 /** 形状骨架星尘的数量与变形时长（毫秒）。*/
 const DUST_COUNT = 720;
@@ -214,6 +217,10 @@ class WebGLScene {
     this.labelLayer.eventMode = 'none';
     this.graphRoot.addChild(this.labelLayer);
     this.labels = new Map();
+    // 含公式的标签是「拍好的位图」，单独一组，避免和 Text 池混用。
+    this.mathLabels = new Map();
+    this.usedMathLabels = new Set();
+    this.labelTextures = new Map();
 
     this.root.addChild(this.backdrop.overlay);
 
@@ -277,6 +284,59 @@ class WebGLScene {
     return label;
   }
 
+  /** 公式标签：纹理是一张拍好的位图，位置/锚点/透明度与 Text 标签用法一致。 */
+  getMathLabel(key, canvas, fill, anchorY = 0) {
+    let label = this.mathLabels.get(key);
+    if (!label) {
+      label = new Sprite();
+      label.anchor.set(0.5, anchorY);
+      label.visible = false;
+      this.mathLabels.set(key, label);
+      this.labelLayer.addChild(label);
+    }
+    if (label.__canvas !== canvas) {
+      label.__canvas = canvas;
+      let texture = this.labelTextures.get(canvas);
+      if (!texture) {
+        texture = Texture.from(canvas);
+        this.labelTextures.set(canvas, texture);
+      }
+      label.texture = texture;
+      // 纹理是按设备像素拍的，显示尺寸要缩回 CSS 像素。
+      label.width = canvas.__cssWidth || canvas.width;
+      label.height = canvas.__cssHeight || canvas.height;
+    }
+    label.anchor.set(0.5, anchorY);
+    label.tint = fill;
+    label.visible = true;
+    this.usedMathLabels.add(label);
+    return label;
+  }
+
+  /**
+   * 标签文本：带公式的走位图，其余走 Text。
+   * 位图固定按 MATH_RENDER_SIZE 拍一次，显示时按目标字号缩放，
+   * 这样滚动缩放时不会每一帧都重拍一张图。
+   * 位图还没拍好时先用去掉 `$` 的纯文字顶上，拍好后的下一帧自动换成公式。
+   */
+  mathAwareLabel(nodeId, text, size, weight, fill, anchorY = 0) {
+    if (!hasMathLabel(text)) {
+      return this.getLabel(`n:${nodeId}`, text, size, weight, fill, anchorY);
+    }
+    const color = `#${fill.toString(16).padStart(6, '0')}`;
+    const canvas = mathLabelOf(text, MATH_RENDER_SIZE, weight, fill);
+    if (canvas) {
+      const label = this.getMathLabel(`m:${nodeId}:${mathLabelKey(text, MATH_RENDER_SIZE, weight, fill)}`, canvas, fill, anchorY);
+      const k = size / MATH_RENDER_SIZE;
+      label.width = (canvas.__cssWidth || canvas.width) * k;
+      label.height = (canvas.__cssHeight || canvas.height) * k;
+      return label;
+    }
+    // 异步拍图；失败会记成 null，之后固定用纯文字。
+    void renderLabelCanvas(text, { size: MATH_RENDER_SIZE, weight, color });
+    return this.getLabel(`n:${nodeId}`, stripMathDelimiters(text), size, weight, fill, anchorY);
+  }
+
   clearUnused() {
     for (const [id, record] of this.nodes) {
       if (!this.usedNodes.has(id)) {
@@ -289,6 +349,10 @@ class WebGLScene {
       if (!this.usedLabels.has(label)) label.visible = false;
     }
     this.usedLabels.clear();
+    for (const label of this.mathLabels.values()) {
+      if (!this.usedMathLabels.has(label)) label.visible = false;
+    }
+    this.usedMathLabels.clear();
   }
 
   drawNode(id, x, y, rad, depth, dim, active, hovered, rgb, born, isPoint = false, lowDetail = false, t = 0, gain = 1, haloScale = 1, starScale = 1) {
@@ -848,7 +912,7 @@ class WebGLScene {
       }
       placed.push(box);
     }
-    const label = this.getLabel(`n:${v.id}`, text, size, selected || v.kind === 'center' ? '600' : '400', rgbHex(masteryRgb(v.node)), 0);
+    const label = this.mathAwareLabel(v.id, text, size, selected || v.kind === 'center' ? '600' : '400', rgbHex(masteryRgb(v.node)), 0);
     label.position.set(x, p.y + rad + (ui.level === 'inner' ? 10 : 11.5));
     label.alpha = clamp(dim * (v.kind === 'chapter' ? 0.34 + v.depth * 0.58 : 0.55 + v.depth * 0.55), 0.06, 1);
   }
@@ -902,8 +966,8 @@ class WebGLScene {
     let text = n.label;
     if (isPetal && text.length > 10) text = `${text.slice(0, 9)}…`;
     const alpha = clamp((selected ? 0.98 : external ? 0.7 : 0.82) * (0.55 + depth * 0.45) * appear, 0, 1);
-    const label = this.getLabel(
-      `n:${n.id}`,
+    const label = this.mathAwareLabel(
+      n.id,
       text,
       size,
       selected || center ? '600' : '400',

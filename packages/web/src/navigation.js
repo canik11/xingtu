@@ -10,6 +10,7 @@ import { startTransition } from './scene/transition.js';
 import { buildFocus, captureFocusScreenMap, clearManualPositions, fitFocus, getFocus } from './focus.js';
 import { getEntity, pathOf, courseOf, refreshOutline } from './outline.js';
 import { idleLabel, isIdleMode, isStill, loadMotionPrefs, setIdleModes, setIdleSpeed, toggleIdleMode } from './motion.js';
+import { stripMathDelimiters } from './math/label-math.js';
 import { updateStats } from './stats.js';
 import * as sfx from './audio/sfx.js';
 
@@ -33,8 +34,9 @@ const SHAPE_RADIUS = { galaxy: 430, helix: 430, torus: 430, lattice: 440, wave: 
 
 /** 面包屑标签：超过 5 个字就截断，免得一级长标题把整条导航顶开。 */
 function crumbLabel(name) {
-  const chars = Array.from(String(name || ''));
-  if (chars.length <= 5) return esc(name);
+  // 面包屑是纯文本，公式只保留里面的内容：`$a_{ij}$的…` → `a_{ij}的…`，不出现孤零零的美元符。
+  const chars = Array.from(stripMathDelimiters(String(name == null ? '' : name)));
+  if (chars.length <= 5) return esc(chars.join(''));
   return `${esc(chars.slice(0, 5).join(''))}…`;
 }
 
