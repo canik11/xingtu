@@ -360,6 +360,13 @@ export function focusLabelState(graph, scale) {
         stack.push(child);
       }
     }
+    // 跨块关系连到的节点也属于「选中这一支」：选中课程时，与它相连的外部课程
+    // 要一起亮起来、显示出名字，否则只能看到自己的章节，看不出这门课和谁有关。
+    for (const e of graph.edges) {
+      if (e.kind === 'hierarchy') continue;
+      if (e.a === sel.id) hot.add(e.b);
+      else if (e.b === sel.id) hot.add(e.a);
+    }
   }
   const value = { all, hot, sel };
   labelStateCache = { key, value };

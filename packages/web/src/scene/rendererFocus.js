@@ -281,26 +281,10 @@ function drawEdges(ctx, t, graph) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const e of labels) {
-      const ext = e.pa.kind === 'external' ? e.pa : e.pb.kind === 'external' ? e.pb : null;
-      if (ext) {
-        // 外环节点名字在上、关系名在下：关系名先占住第一行。
-        const p = screenPos(ext);
-        if (!onScreen(p, 60)) continue;
-        const angle = ext.angle ?? 0;
-        const cosA = Math.cos(angle);
-        const side = cosA >= 0 ? 1 : -1;
-        const rad = radiusOf(ext);
-        ctx.textAlign = side > 0 ? 'left' : 'right';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(3,8,18,.7)';
-        ctx.strokeText(e.label, p.x + cosA * (rad + 10), p.y + Math.sin(angle) * (rad + 10));
-        ctx.fillStyle = 'rgba(159,182,214,.62)';
-        ctx.fillText(e.label, p.x + cosA * (rad + 10), p.y + Math.sin(angle) * (rad + 10));
-        continue;
-      }
       const pa = screenPos(e.pa);
       const pb = screenPos(e.pb);
       if (!onScreen(pa) && !onScreen(pb)) continue;
+      const external = e.pa.kind === 'external' || e.pb.kind === 'external';
       const mx = (pa.x + pb.x) / 2;
       const my = (pa.y + pb.y) / 2 - 7;
       let angle = Math.atan2(pb.y - pa.y, pb.x - pa.x);
@@ -309,10 +293,11 @@ function drawEdges(ctx, t, graph) {
       ctx.save();
       ctx.translate(mx, my);
       ctx.rotate(angle);
+      ctx.font = `400 ${external ? 9.4 : 10.5}px ${FONT}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(3,8,18,.7)';
       ctx.strokeText(e.label, 0, 0);
-      ctx.fillStyle = 'rgba(206,226,255,.78)';
+      ctx.fillStyle = external ? 'rgba(159,182,214,.7)' : 'rgba(206,226,255,.78)';
       ctx.fillText(e.label, 0, 0);
       ctx.restore();
     }

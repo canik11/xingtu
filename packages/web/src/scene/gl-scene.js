@@ -751,50 +751,42 @@ class WebGLScene {
       }
       if (n.id === ui.selection) this.drawRings(p.x, p.y, rad, rgb, true, t, compact);
     }
-    // 关系标签和星海一致：沿线方向旋转、0.78 透明度。局部图外环很小，标签直接压在
-    // 外环节点名字的位置上，节点名会被 placed 推到下一行，读起来是「课程名 / 关系」两行。
+    // 关系标签和星海一致：沿线方向旋转、0.78 透明度，统一压在线段中点。
+    // 外环的跨块关系也一样 —— 不要再贴到外环课程名字旁边，那里留给课程名。
     for (const item of edgeLabels) {
-      if (item.external && item.node) {
-        if (!showLabelFor(item.node)) continue;
-        const p = positions.get(item.node.id);
-        if (!p) continue;
-        const angle = item.node.angle ?? 0;
-        const side = Math.cos(angle) >= 0 ? 1 : -1;
-        const anchorX = side > 0 ? 0 : 1;
-        const label = this.getLabel(`e:${item.e.a}:${item.e.b}`, item.e.label, 9.4, '400', 0x9fb6d6, 0);
-        label.anchor.set(anchorX, 0.5);
-        const x = p.x + Math.cos(angle) * 14;
-        let y = p.y + Math.sin(angle) * 14;
-        const w = label.width;
-        const box = () => ({
-          x0: x - (anchorX > 0.5 ? w : anchorX < 0.5 ? 0 : w / 2),
-          x1: x + (anchorX > 0.5 ? 0 : anchorX < 0.5 ? w : w / 2),
-          y0: y - 5,
-          y1: y + 5
-        });
-        // 外环节点名字先占了位置：关系名往下让开，读起来是「课程名 / 关系」两行。
-        let guard = 0;
-        while (guard++ < 5 && placed.some((r) => {
-          const b = box();
-          return b.x0 < r.x1 + 4 && b.x1 > r.x0 - 4 && b.y0 < r.y1 + 3 && b.y1 > r.y0 - 3;
-        })) {
-          y += 12;
-        }
-        label.position.set(x, y);
-        label.alpha = 0.62;
-        placed.push(box());
-        continue;
-      }
       const mx = (item.pa.x + item.pb.x) / 2;
       const my = (item.pa.y + item.pb.y) / 2;
       let angle = Math.atan2(item.pb.y - item.pa.y, item.pb.x - item.pa.x);
       if (angle > Math.PI / 2) angle -= Math.PI;
       if (angle < -Math.PI / 2) angle += Math.PI;
-      const label = this.getLabel(`e:${item.e.a}:${item.e.b}`, item.e.label, 10.5, '400', 0xcee2ff, 0.5);
+      const external = item.external;
+      const label = this.getLabel(
+        `e:${item.e.a}:${item.e.b}`,
+        item.e.label,
+        external ? 9.4 : 10.5,
+        '400',
+        external ? 0x9fb6d6 : 0xcee2ff,
+        0.5
+      );
       label.anchor.set(0.5, 0.5);
-      label.position.set(mx, my - 7);
+      // 中线被别的标签占了就沿法线让开一点，别把课程名盖住。
+      const nx = -Math.sin(angle);
+      const ny = Math.cos(angle);
+      let x = mx;
+      let y = my - 7;
+      const boxAt = () => ({ x0: x - label.width / 2, x1: x + label.width / 2, y0: y - 5, y1: y + 5 });
+      let guard = 0;
+      while (guard++ < 4 && placed.some((r) => {
+        const b = boxAt();
+        return b.x0 < r.x1 + 3 && b.x1 > r.x0 - 3 && b.y0 < r.y1 + 3 && b.y1 > r.y0 - 3;
+      })) {
+        x += nx * 9;
+        y += ny * 9;
+      }
+      label.position.set(x, y);
       label.rotation = angle;
-      label.alpha = 0.78;
+      label.alpha = external ? 0.7 : 0.78;
+      placed.push(boxAt());
     }
     if (!ui.selection) this.drawRings(0, 0, 0, [255, 255, 255], false, t);
     this.clearUnused();
