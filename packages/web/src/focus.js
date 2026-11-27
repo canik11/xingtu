@@ -362,12 +362,13 @@ export function focusLabelState(graph, scale) {
 
 /**
  * 某个局部图节点此刻是否显示名字：
- * 只有中心标题常显；其余每一圈（内环 / 知识环 / 外环）都只在悬停或选中该节点时显示，
- * 不再随缩放或「选中某一圈」把整圈名字铺开。
+ * - 中心标题常显；
+ * - 它自己的子级（内环 ring、课程层展开的知识点 petal）常显，进图就能看清这层有什么；
+ * - 外环是「同级的其它条目」（跨块关系挂进来的），默认不显示名字，悬停或选中才露出来。
  */
 export function focusLabelVisible(state, node, hoveredId) {
   if (!node) return false;
-  if (node.ring === 'center') return true;
+  if (node.ring === 'center' || node.ring === 'ring' || node.ring === 'petal') return true;
   if (hoveredId && node.id === hoveredId) return true;
   const sel = state && state.sel;
   return !!(sel && sel.id === node.id);
