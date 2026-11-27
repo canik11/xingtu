@@ -33,13 +33,15 @@ export const OUTER_R = 210;
 // 最小环（外部关系）在最下，章节环居中，知识环在最上，像三层托盘一样叠起来。
 export const RING_TILT = 1.5;
 export const RING_SPIN = 0;
-export const RING_LIFT = 0;
+export const RING_LIFT = 20;
 export const PETAL_TILT = RING_TILT;
 export const PETAL_SPIN = 0;
-export const PETAL_LIFT = -260;
+export const PETAL_LIFT = -190;
 export const OUTER_TILT = RING_TILT;
 export const OUTER_SPIN = 0;
-export const OUTER_LIFT = 260;
+export const OUTER_LIFT = 190;
+// 课程节点单独下移到最底部，充当圆锥的顶点；三层环的圆心都留在 x = 0 上，保持同轴。
+export const CENTER_LIFT = 360;
 
 /** 斜轨道面上的世界坐标：半径 radius、角度 angle；tilt 绕 X 俯仰，spin 绕 Y 偏航，lift 整体竖直平移。 */
 export function orbitPoint(radius, angle, tilt, spin = 0, lift = 0) {
@@ -379,7 +381,7 @@ export function buildFocus(focusId) {
     label: entity.name,
     name: entity.name,
     x: 0,
-    y: 0,
+    y: CENTER_LIFT,
     z: 0,
     r: entity.level === 1 ? 13 : entity.level === 2 ? 9.2 : 6.4,
     ring: 'center'
