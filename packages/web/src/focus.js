@@ -332,9 +332,8 @@ let labelStateCache = { key: '', value: null };
 /**
  * 标签与高亮的可见集合：
  * - all：当前缩放是否达到全显阈值（仅供其它显示逻辑参考，标签不再因它整圈铺开）；
- * - hot：选中节点 + 它所在的那一圈 + 与它直接相连的节点，用于压暗/提亮；
- * 具体某个节点是否显示名字由 focusLabelVisible() 决定：中心常显，其余悬停/选中才显示。
- * 选中中心节点（刚进入课程时）不算"选中某个节点"，只显示中心标题。
+ * - hot：选中节点 + 它往下挂的所有子级（沿层级边递归），用于压暗/提亮与显名；
+ * 同一圈的其它节点是「同级」，故意不进 hot：既不亮、也不显示名字。
  */
 export function focusLabelState(graph, scale) {
   const selId = graph && ui.selection ? ui.selection : '';
@@ -343,19 +342,26 @@ export function focusLabelState(graph, scale) {
   const all = scale >= LABEL_FULL_SCALE;
   const sel = graph && ui.selection ? graph.byId.get(ui.selection) : null;
   const hot = new Set();
-  if (sel && graph && sel.ring !== 'center') {
+  if (sel && graph) {
     hot.add(sel.id);
-    for (const n of graph.nodes) {
-      if (n.ring !== sel.ring) continue;
-      if (sel.ring === 'petal' && n.chapterId !== sel.chapterId) continue;
-      hot.add(n.id);
-    }
+    const kids = new Map();
     for (const e of graph.edges) {
-      if (e.a === sel.id) hot.add(e.b);
-      else if (e.b === sel.id) hot.add(e.a);
+      if (e.kind !== 'hierarchy') continue;
+      if (!kids.has(e.a)) kids.set(e.a, []);
+      kids.get(e.a).push(e.b);
+    }
+    const stack = [sel.id];
+    while (stack.length) {
+      const list = kids.get(stack.pop());
+      if (!list) continue;
+      for (const child of list) {
+        if (hot.has(child)) continue;
+        hot.add(child);
+        stack.push(child);
+      }
     }
   }
-  const value = { all, hot, sel: sel && sel.ring !== 'center' ? sel : null };
+  const value = { all, hot, sel };
   labelStateCache = { key, value };
   return value;
 }
@@ -363,18 +369,21 @@ export function focusLabelState(graph, scale) {
 /**
  * 某个局部图节点此刻是否显示名字：
  * - 中心标题常显；
- * - 它自己的子级（内环 ring）常显，进图就能看清这层有什么；
+ * - 选中的节点 + 它的所有子级（hot）显示，选中就能看清这一支；
+ * - 同一圈的其它节点是「同级」（含外环的跨块条目），不显示，鼠标悬停才临时露出来；
  * - 课程层里挂在章节下面的知识点（petal）只有那一章展开时才显示，
- *   否则整门课的知识点会一次性铺满画面；
- * - 外环是「同级的其它条目」（跨块关系挂进来的），默认不显示名字，悬停或选中才露出来。
+ *   否则整门课的知识点会一次性铺满画面。
  */
 export function focusLabelVisible(state, node, hoveredId) {
   if (!node) return false;
-  if (node.ring === 'center' || node.ring === 'ring') return true;
-  if (node.ring === 'petal') return !!(node.show && (node.appear || 0) > 0.02);
+  if (node.ring === 'center') return true;
+  const hot = state && state.hot;
+  if (state && state.sel && hot && hot.has(node.id)) {
+    if (node.ring === 'petal') return !!(node.show && (node.appear || 0) > 0.02);
+    return true;
+  }
   if (hoveredId && node.id === hoveredId) return true;
-  const sel = state && state.sel;
-  return !!(sel && sel.id === node.id);
+  return false;
 }
 
 /**
