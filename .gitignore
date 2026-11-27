@@ -16,6 +16,9 @@ tools/
 # 本机私有知识库，不进入公开仓库
 private_knowledge_data/
 
+# AI 记忆档：给后续 AI 会话载入项目上下文的本地文档，不属于交付物
+project.md
+
 # 系统与编辑器杂项
 .DS_Store
 Thumbs.db
