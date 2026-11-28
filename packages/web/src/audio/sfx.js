@@ -129,7 +129,7 @@ export function awaken() {
 
 const SHAPE_SOUND = {
   sphere: { chord: [N.D4, N.Fs4, N.A4], style: 'round' },
-  galaxy: { chord: [N.D4, N.A4, N.E4, N.B4], style: 'swirl' },
+  vortex: { chord: [N.D4, N.A4, N.E4, N.B4], style: 'swirl' },
   helix: { chord: [N.D4, N.A4, N.Fs4, N.D5], style: 'helix' },
   torus: { chord: [N.D3, N.A3, N.E4, N.B4], style: 'ring' },
   lattice: { chord: [N.Fs5, N.A5, N.D6], style: 'crystal' },
@@ -139,7 +139,7 @@ const SHAPE_SOUND = {
 
 /**
  * 切换星海形状：先有一声「形态重排」的沙沙 + 低频收束，再落下该形状专属和弦。
- * @param {string} id sphere | galaxy | helix | torus | lattice | wave | binary
+ * @param {string} id sphere | vortex | helix | torus | lattice | wave | binary
  */
 export function shape(id) {
   if (!sfxOn('shape')) return;
@@ -155,7 +155,7 @@ export function shape(id) {
       bell(f, { dur: 2.2, peak: 0.052 - i * 0.006, send: 0.5, delay: 0.04 + i * 0.075, bright: 0.9 })
     );
   } else if (preset.style === 'swirl') {
-    // 旋涡：和弦音左右交替，叠一层高八度三角波，像旋臂绕过耳朵。
+    // 星涡：和弦音左右交替，叠一层高八度三角波，像旋臂绕过耳朵。
     chord.forEach((f, i) => {
       bell(f, {
         dur: 2.6,

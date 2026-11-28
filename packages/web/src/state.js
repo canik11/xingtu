@@ -38,7 +38,7 @@ export const ui = {
   innerGraph: null,
   /** 3D 星海显示范围：1 = 课程；2 = 课程 + 章节；3 = 前三级；4 = 全部层级（含更深子知识点）。 */
   sphereScope: 1,
-  /** 星海形状（球 / 星系 / 双螺旋 …），见 shapes.js。 */
+  /** 星海形状（球 / 星涡 / 双螺旋 …），见 shapes.js。 */
   shape: 'sphere',
   /** 切换形状时节点从旧位置飞向新位置：{ from: Map<id,{x,y,z}>, start, dur }。 */
   shapeMorph: null,

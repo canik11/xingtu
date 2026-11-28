@@ -1,4 +1,4 @@
-﻿// 星海环境声：一层极轻的持续和弦垫，随星海形状换调、随层级换亮度。
+// 星海环境声：一层极轻的持续和弦垫，随星海形状换调、随层级换亮度。
 // 默认关闭，避免长时间学习时被声音牵着走；在「声音」面板里可以单独打开。
 import { audioContext, audioReady, bell, connectMix } from './engine.js';
 
@@ -7,7 +7,7 @@ const LEVELS = [0.58, 0.36, 0.27, 0.17, 0.1];
 // 每种形状一组音程：根音 + 五度 / 八度等，和切换形状时的琶音同源。
 const PADS = {
   sphere: { root: 73.42, ratios: [1, 1.5, 2, 3, 4] },
-  galaxy: { root: 55.0, ratios: [1, 1.5, 2, 2.5, 3] },
+  vortex: { root: 55.0, ratios: [1, 1.5, 2, 2.5, 3] },
   helix: { root: 92.5, ratios: [1, 1.25, 1.5, 2, 2.5] },
   torus: { root: 73.42, ratios: [1, 1.5, 2, 2.667, 3] },
   lattice: { root: 82.41, ratios: [1, 1.5, 2, 3.75, 4] },

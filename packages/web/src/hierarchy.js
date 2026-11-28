@@ -5,7 +5,7 @@ import { cam, ui } from './state.js';
 import { data } from './store.js';
 import { worldToScreen } from './camera.js';
 import { getOutline, chaptersOf, pointsOf } from './outline.js';
-import { shapePoint, shapeCloudDir, shapePath, shapeTangent, shapeIdlePoint } from './shapes.js';
+import { shapePoint, shapeVolumePoint, shapeIdlePoint } from './shapes.js';
 
 const OUTER_R = 300;
 /** 非球形时把整棵树铺到更大的骨架半径上，形状不会缩在屏幕中央。 */
@@ -107,119 +107,43 @@ export function projectPoint(p, rot, radius) {
   };
 }
 
-let layoutCache = null;
-
 /**
- * 非球形：整棵树沿 shapePath 骨架生长。
- * 每门课程占路径的一段，课程点在段中心，章节向两侧展开，知识点再细分。
- * 这样节点越多越沿骨架铺开，而不是挤在中心糊成一团。
+ * 外层每个课程节点的锚点。
+ * 球形用球面采样；其它形状在体积内分层采样——课程锚点铺满整个形状内部，
+ * 章节 / 知识点再围着各自的课程长成星云，完全展开也成一片立体星海。
  */
-function shapeLayout() {
-  const outline = getOutline();
-  if (
-    layoutCache &&
-    layoutCache.outline === outline &&
-    layoutCache.shape === ui.shape &&
-    layoutCache.scope === ui.sphereScope
-  ) {
-    return layoutCache.map;
-  }
-  const map = new Map();
-  const courses = outline.courses;
-  const n = Math.max(1, courses.length);
-  const shape = ui.shape;
-
-  const place = (id, t, spread) => {
-    const p = shapePath(shape, t);
-    const tan = shapeTangent(shape, t);
-    const dir = randDir(id, 'shape-cloud');
-    // 去掉切向分量，只在骨架的法平面里抖动，让节点贴着路径但不排成一条死线。
-    const dot = dir.x * tan.x + dir.y * tan.y + dir.z * tan.z;
-    const ox = dir.x - tan.x * dot;
-    const oy = dir.y - tan.y * dot;
-    const oz = dir.z - tan.z * dot;
-    const ol = Math.hypot(ox, oy, oz) || 1;
-    map.set(id, {
-      x: (p.x + (ox / ol) * spread) * SHAPE_OUTER,
-      y: (p.y + (oy / ol) * spread) * SHAPE_OUTER,
-      z: (p.z + (oz / ol) * spread) * SHAPE_OUTER
-    });
-  };
-
-  courses.forEach((course, ci) => {
-    const baseT = (ci + 0.5) / n;
-    const span = (1 / n) * 0.9;
-    // 把这一门课下所有可见节点按“课程 → 章节 → 知识点”的顺序排成一列，
-    // 再均匀铺满整段路径。节点多时沿骨架铺开，不会在树冠/环的一小段里糊成一团。
-    const members = [{ id: course.id, spread: 0.006 }];
-    for (const chapter of chaptersOf(course.id)) {
-      members.push({ id: chapter.id, spread: 0.022 });
-      if (ui.sphereScope < 3) continue;
-      for (const point of pointsOf(chapter.id)) {
-        // 层级 3 只显示直属于章节的知识点；第 4 档“全部”才继续展开更深层。
-        if (ui.sphereScope < 4 && (point.depth || 0) > 0) continue;
-        members.push({ id: point.id, spread: 0.04 });
-      }
-    }
-    members.forEach((member, mi) => {
-      const t = baseT + ((mi + 0.5) / members.length - 0.5) * span;
-      place(member.id, t, member.spread);
-    });
-  });
-
-  layoutCache = { outline, shape, scope: ui.sphereScope, map };
-  return map;
-}
-
-/** 外层每个课程节点的球面坐标（半径 OUTER_R）。 */
 function courseBases() {
   const list = getOutline().courses;
-  if (ui.shape !== 'sphere') {
-    const layout = shapeLayout();
-    return list.map((course) => {
-      const p = layout.get(course.id) || { x: 0, y: 0, z: 0 };
-      const drag = sphereOffset(course.id);
-      return { course, x: p.x + drag.x, y: p.y + drag.y, z: p.z + drag.z };
-    });
-  }
+  const n = list.length;
+  const isSphere = ui.shape === 'sphere';
   return list.map((course, i) => {
-    const unit = shapePoint(ui.shape, i, list.length);
-    const base = { x: unit.x * OUTER_R, y: unit.y * OUTER_R, z: unit.z * OUTER_R };
+    const unit = isSphere
+      ? shapePoint(ui.shape, i, n)
+      : shapeVolumePoint(ui.shape, i, n, true);
+    const rad = isSphere ? OUTER_R : SHAPE_OUTER;
     const drag = sphereOffset(course.id);
-    return { course, x: base.x + drag.x, y: base.y + drag.y, z: base.z + drag.z };
+    return {
+      course,
+      x: unit.x * rad + drag.x,
+      y: unit.y * rad + drag.y,
+      z: unit.z * rad + drag.z
+    };
   });
 }
 
 /**
  * 二级章节：随机散落在所属课程周围的球形云里。
- * 不用均匀圆环，避免每一门课看起来都像同一个模板。
+ * 球形与非球形共用同一套层级云：课程锚点已经在体积内部，章节再向四周散开，
+ * 不像旧版那样贴着骨架线一字排开。
  */
 function chapterBases() {
   const out = [];
   const bases = courseBases();
-  if (ui.shape !== 'sphere') {
-    const layout = shapeLayout();
-    bases.forEach((base) => {
-      chaptersOf(base.course.id).forEach((chapter) => {
-        const p = layout.get(chapter.id);
-        if (!p) return;
-        const drag = sphereOffset(chapter.id);
-        out.push({
-          chapter,
-          course: base.course,
-          x: p.x + drag.x,
-          y: p.y + drag.y,
-          z: p.z + drag.z
-        });
-      });
-    });
-    return out;
-  }
   bases.forEach((base) => {
     const chapters = chaptersOf(base.course.id);
     if (!chapters.length) return;
     chapters.forEach((chapter) => {
-      const dir = shapeCloudDir(ui.shape, randDir(chapter.id, 'chapter-pos'));
+      const dir = randDir(chapter.id, 'chapter-pos');
       const radius = 36 + rand01(chapter.id, 'chapter-r') * 46;
       const drag = sphereOffset(chapter.id);
       out.push({
@@ -237,35 +161,13 @@ function chapterBases() {
 /** 三级知识点：散落在所属章节周围的小星群。 */
 function pointBases() {
   const out = [];
-  if (ui.shape !== 'sphere') {
-    const layout = shapeLayout();
-    chapterBases().forEach((chapter) => {
-      const points = pointsOf(chapter.chapter.id);
-      if (!points.length) return;
-      points.forEach((point) => {
-        if (ui.sphereScope < 4 && (point.depth || 0) > 0) return;
-        const p = layout.get(point.id);
-        if (!p) return;
-        const drag = sphereOffset(point.id);
-        out.push({
-          point,
-          chapter: chapter.chapter,
-          course: chapter.course,
-          x: p.x + drag.x,
-          y: p.y + drag.y,
-          z: p.z + drag.z
-        });
-      });
-    });
-    return out;
-  }
   chapterBases().forEach((chapter) => {
     const points = pointsOf(chapter.chapter.id);
     if (!points.length) return;
     points.forEach((point, i) => {
       // 层级 3 只显示直属于章节的知识点；第 4 档“全部”才继续展开更深层。
       if (ui.sphereScope < 4 && (point.depth || 0) > 0) return;
-      const dir = shapeCloudDir(ui.shape, randDir(point.id, `point-pos-${i}`));
+      const dir = randDir(point.id, `point-pos-${i}`);
       const radius = 14 + rand01(point.id, 'point-r') * 24;
       const drag = sphereOffset(point.id);
       out.push({

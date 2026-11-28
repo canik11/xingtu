@@ -1,10 +1,10 @@
-﻿// WebGL 场景：星轨 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
+// WebGL 场景：星轨 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import { TAU, clamp, mod } from '@starmap/core';
 import { cam, ui, view } from '../state.js';
 import { MAX_SCALE, worldToScreen } from '../camera.js';
 import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet } from '../hierarchy.js';
-import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
+import { shapeVolumePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
 import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { appearanceConfig, edgeIsMastered, edgeRgb, masteryRgb, scaledAppearance } from '../mastery.js';
 import { pathOf, getEntity, getOutline, chaptersOf, pointsOf } from '../outline.js';
@@ -29,8 +29,9 @@ const LABEL_SCALE = 0.85;
 /** 公式标签统一按这个字号拍位图，显示时再按实际字号缩放。 */
 const MATH_RENDER_SIZE = 16;
 
-/** 形状骨架星尘的数量与变形时长（毫秒）。*/
-const DUST_COUNT = 720;
+/** 形状骨架星尘的数量与变形时长（毫秒）。球形只点亮 SPHERE_DUST 个，其余给体积形状。*/
+const DUST_COUNT = 1600;
+const SPHERE_DUST = 720;
 const DUST_DUR = 1350;
 
 const rgbHex = (rgb) => (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
@@ -209,8 +210,8 @@ class WebGLScene {
     this.graphMask.visible = false;
     this.root.addChild(this.graphMask);
 
-    // 形状骨架星尘：几百个极小的星点把当前星海的轮廓勾出来。
-    // 这样即便课程只有两三门，切换形状时也能看见星系盘、星环或双螺旋的骨架。
+    // 形状星尘：几百个极小的星点铺满当前星海的体积，星空里始终有形状。
+    // 这样即便课程只有两三门，切换形状时也能看见星涡、星环或双螺旋的体积。
     this.shapeDust = new Container();
     this.shapeDust.eventMode = 'none';
     this.graphRoot.addChild(this.shapeDust);
@@ -1147,7 +1148,7 @@ class WebGLScene {
 
   /**
    * 骨架折线：把形状的主轮廓画成细细的星线。
-   * 星尘负责氛围，折线负责形状识别；节点就长在这些线上。
+   * 保留少量轮廓线用于形状识别（已整体调淡）；节点在体积里生长，不再贴着线排布。
    */
   updateSkeleton(t) {
     const g = this.skeleton;
@@ -1189,16 +1190,16 @@ class WebGLScene {
           else g.lineTo(s.x, s.y);
         }
       };
-      // 一层宽而淡的辉光加一条细亮主线：几何骨架从关系线里跳出来，但不会太刺眼。
+      // 一层宽而淡的辉光加一条细亮主线：轮廓隐约可辨，但不抢星点与节点。
       trace();
-      g.stroke({ width: 5.2, color: 0x7fb0ff, alpha: 0.055 * gain * weight });
+      g.stroke({ width: 5.2, color: 0x7fb0ff, alpha: 0.022 * gain * weight });
       trace();
-      g.stroke({ width: 1.5, color: 0xcfe3ff, alpha: 0.6 * gain * weight });
+      g.stroke({ width: 1.5, color: 0xcfe3ff, alpha: 0.26 * gain * weight });
     }
   }
 
   /**
-   * 形状骨架星尘：按当前形状采样一小批星点，让整体轮廓始终可见。
+   * 形状星尘：按当前形状在三维体积里采样一批星点，让整块星海始终有形状。
    * 切换形状时从旧位置平滑飞到新位置，投影方式与节点完全一致。
    */
   updateShapeDust(t) {
@@ -1208,7 +1209,7 @@ class WebGLScene {
       this.dustFrom = this.dustShape ? new Float32Array(this.dustWorld) : null;
       this.dustTarget = new Float32Array(DUST_COUNT * 3);
       for (let i = 0; i < DUST_COUNT; i++) {
-        const p = shapePoint(shape, i, DUST_COUNT);
+        const p = shapeVolumePoint(shape, i, DUST_COUNT);
         const k = i * 3;
         this.dustTarget[k] = p.x * R;
         this.dustTarget[k + 1] = p.y * R;
@@ -1224,12 +1225,25 @@ class WebGLScene {
     const breath = ui.idleBreath || 1;
     const gain = modeGlow();
     const rot = ui.sphereRot;
-    // 球形保持原来的干净球面，只留一层很淡的星尘；其他形状才把骨架点亮。
-    const shapeDim = shape === 'sphere' ? 0.45 : 0.62;
+    // 球形保持原来的干净球面，只留一层很淡的星尘；其他形状才把整块体积点亮。
+    const shapeDim = shape === 'sphere' ? 0.45 : 0.8;
+    // 球形保留原来那层很淡的星尘；体积形状才把星点调亮调大，铺满空间。
+    const dustAlpha = shape === 'sphere' ? 0.16 : 0.26;
+    const dustAlphaDepth = shape === 'sphere' ? 0.36 : 0.55;
+    const dustScale = shape === 'sphere' ? 0.055 : 0.078;
+    const dustScaleDepth = shape === 'sphere' ? 0.075 : 0.1;
+    // 体积形状用更多星点铺满空间，球形仍只点亮前 SPHERE_DUST 个，球面不会变糊。
+    const active = shape === 'sphere' ? SPHERE_DUST : DUST_COUNT;
     // 点云在球心附近投影最密，容易糊成一团白光：靠中心的位置压暗一些。
     const center = worldToScreen(0, 0);
     const coreRef = Math.max(60, Math.min(view.w, view.h) * 0.3);
     for (let i = 0; i < DUST_COUNT; i++) {
+      const sprite = this.dustSprites[i];
+      if (i >= active) {
+        sprite.visible = false;
+        continue;
+      }
+      sprite.visible = true;
       const k = i * 3;
       const tx = this.dustTarget[k] * breath;
       const ty = this.dustTarget[k + 1] * breath;
@@ -1253,12 +1267,11 @@ class WebGLScene {
       const world = shapeIdlePoint(shape, { x, y, z }, ui.shapeClock, R, ui.spherePuff);
       const q = projectPoint(world, rot, R);
       const s = worldToScreen(q.x, q.y);
-      const sprite = this.dustSprites[i];
       sprite.position.set(s.x, s.y);
       const twinkle = 0.72 + 0.28 * Math.sin(t * 0.0011 + i * 1.7);
       const coreFade = clamp(Math.hypot(s.x - center.x, s.y - center.y) / coreRef, 0.16, 1);
-      sprite.alpha = Math.min(0.8, (0.16 + q.depth * 0.36) * twinkle) * gain * shapeDim * coreFade;
-      const scale = (0.055 + q.depth * 0.075) * (0.8 + (q.persp - 1) * 0.3);
+      sprite.alpha = Math.min(0.9, (dustAlpha + q.depth * dustAlphaDepth) * twinkle) * gain * shapeDim * coreFade;
+      const scale = (dustScale + q.depth * dustScaleDepth) * (0.8 + (q.persp - 1) * 0.3);
       sprite.scale.set(scale);
     }
     if (raw >= 1) this.dustFrom = null;

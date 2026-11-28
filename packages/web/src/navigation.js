@@ -18,8 +18,8 @@ export function getLevel() {
   return ui.level;
 }
 
-/** 不同形状的基准取景半径：非球形骨架更大，统一退到 430 左右。 */
-const SHAPE_RADIUS = { galaxy: 430, helix: 430, torus: 430, lattice: 440, wave: 430, binary: 420 };
+/** 不同形状的基准取景半径：非球形体积更大，统一退到 440-470，节点与标签不会贴着屏幕边。 */
+const SHAPE_RADIUS = { vortex: 470, helix: 480, torus: 440, lattice: 460, wave: 500, binary: 470 };
 
 /** 面包屑标签：超过 5 个字就截断，免得一级长标题把整条导航顶开。 */
 function crumbLabel(name) {

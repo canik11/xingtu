@@ -1,10 +1,13 @@
 // 星海形状：外层 3D 里课程节点的空间排布。只改“点分布”，不改层级与交互。
 // 形状选择属于本机视觉偏好，存 localStorage，不写进知识数据。
 //
-// 每个形状同时提供两套几何：
-//   shapePoint(shape, i, n) —— 骨架星尘的采样点，负责让轮廓一眼可辨；
-//   shapePath(shape, t)     —— 一条连续骨架路径，节点按 t 铺在上面生长。
-// 这样节点多的时候会沿骨架排开，而不是在中心糊成一团圆饼。
+// 每个形状同时提供三套几何：
+//   shapeVolumePoint(shape, i, n, anchor) —— 体积内采样：星尘按形状特征分布，
+//                                            anchor=true 时在体积内均匀分层，供节点锚点使用；
+//   shapePoint(shape, i, n)               —— 沿轮廓/骨架的采样，用于形状图标；
+//   shapeSkeleton(shape, detail)          —— 轮廓折线，负责让形状一眼可辨。
+// 节点不再沿一条骨架路径排队：课程锚点落在体积内部，章节/知识点围着各自的课程
+// 长成一团团星云；完全展开时也铺满整块空间，而不是在轮廓线上挤成一条乱线。
 import { TAU } from '@starmap/core';
 import { ui } from './state.js';
 
@@ -12,12 +15,12 @@ const STORE_KEY = 'starmap.shape.v1';
 
 export const SHAPES = [
   { id: 'sphere', name: '球形', hint: '均匀铺满球面' },
-  { id: 'galaxy', name: '旋涡星云', hint: '倾斜的星盘上，两条旋臂从明亮的核心荡开' },
-  { id: 'helix', name: 'DNA 双螺旋', hint: '两条主链盘旋上升，碱基对横档相连' },
-  { id: 'torus', name: '星环', hint: '起伏的环面上，节点沿管壁缠绕' },
-  { id: 'lattice', name: '晶格', hint: '立方线框，节点沿棱生长' },
-  { id: 'wave', name: '星波', hint: '四层错落的星环荡开涟漪' },
-  { id: 'binary', name: '双星系统', hint: '两颗恒星拉起物质桥，节点沿三维 8 字轨道环绕' }
+  { id: 'vortex', name: '星涡', hint: '纺锤形的三重漩涡，旋臂在三维空间里收束又散开' },
+  { id: 'helix', name: '双螺旋', hint: '两条主链盘旋上升，链间横档相连' },
+  { id: 'torus', name: '星环', hint: '起伏的环面上，星点填满整圈环管' },
+  { id: 'lattice', name: '晶格', hint: '立方体内部充满星点，方格晶格在其中隐约成形' },
+  { id: 'wave', name: '星波', hint: '四层错落的星环荡开涟漪，星点填满波体' },
+  { id: 'binary', name: '双星系统', hint: '两颗恒星拉起物质桥，星点沿三维 8 字轨道填成光管' }
 ];
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -27,6 +30,8 @@ const LATTICE_EDGES = [
   [0, 0, 0, 0, 1, 0], [1, 0, 0, 1, 1, 0], [0, 0, 1, 0, 1, 1], [1, 0, 1, 1, 1, 1],
   [0, 0, 0, 0, 0, 1], [1, 0, 0, 1, 0, 1], [0, 1, 0, 0, 1, 1], [1, 1, 0, 1, 1, 1]
 ];
+const LATTICE_SIZE = 0.9;
+const LATTICE_TILT = 0.5;
 
 function fibonacci(i, count, phase = 0) {
   if (count <= 1) return { x: 0, y: 0, z: 1 };
@@ -38,10 +43,11 @@ function fibonacci(i, count, phase = 0) {
 
 /** 稳定的“随机”抖动，不依赖数组下标之外的状态。 */
 function jitter(i, salt) {
-  let h = (i + 1) * 374761393 + salt * 668265263;
-  h = (h ^ (h >> 13)) * 1274126177;
-  h = (h ^ (h >> 16)) >>> 0;
-  return h / 4294967296;
+  // 全部用 32 位整数乘法：普通乘法的结果会超过 2^53，低位精度丢失会让抖动塌缩成几个值。
+  let h = Math.imul(i + 1, 374761393) ^ Math.imul(salt + 1, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
 }
 
 /** 绕 X 轴倾斜：让盘状/环状结构在初始镜头下也有纵深，而不是正对镜头。 */
@@ -76,48 +82,43 @@ function spinY(p, angle) {
   return { x: p.x * c + p.z * s, y: p.y, z: -p.x * s + p.z * c };
 }
 
-// ——— 旋涡星云 ———
-// 一个倾斜的星系盘：盘面先绕 X 轴倾斜、再绕 Y 轴偏转，
-// 中心隆起成球状核球。投影里是带前后进深的椭圆盘，而不是贴屏的旋臂。
-const DISK_TILT = 1.02;
-const DISK_YAW = 0.42;
-const DISK_SPIN = 1.45;
-const DISK_R = 0.92;
+// ——— 星涡 ———
+// 一个纺锤形的三重漩涡：三条旋臂从下端收口、中段张开、向上再收拢，
+// 旋臂本身是有厚度的三维光带；星尘与节点也填满整个纺锤内部，从任何角度都有纵深。
+const VORTEX_TILT = 0.62;
+const VORTEX_SPINS = 1.9;
+const VORTEX_HEIGHT = 1.62;
+const VORTEX_MAX_R = 0.92;
 
-/** 盘面上的极坐标点：u 从 0（核心）到 1（外缘），arm 错开半圈成双臂。 */
-function diskAt(u, arm) {
-  const r = 0.12 + u * DISK_R;
-  const phi = u * TAU * DISK_SPIN + arm * Math.PI;
-  return spinY(
-    tiltX({ x: Math.cos(phi) * r, y: -0.02, z: Math.sin(phi) * r }, DISK_TILT),
-    DISK_YAW
-  );
+/** 星涡在高度 s∈[0,1] 处的旋臂半径：两端收口、中段鼓开。 */
+function vortexRadius(s) {
+  const k = Math.min(1, Math.max(0, s));
+  return 0.1 + VORTEX_MAX_R * Math.sin(Math.PI * k);
 }
 
-/** 螺旋臂上的一点：offset 把三条细线错开成一条有宽度的光带。 */
-function galaxySpiral(u, arm, offset = 0) {
-  const r = 0.1 + u * DISK_R + offset;
-  const phi = u * TAU * DISK_SPIN + arm * Math.PI;
-  return spinY(
-    tiltX({ x: Math.cos(phi) * r, y: -0.02, z: Math.sin(phi) * r }, DISK_TILT),
-    DISK_YAW
-  );
+/** 星涡旋臂上的点：arm 是第几条臂，dr/dy 给光带厚度，span 是这条臂总共绕的角度。 */
+function vortexArm(s, arm, dr = 0, dy = 0, span = TAU * VORTEX_SPINS) {
+  const r = vortexRadius(s) + dr;
+  const phi = s * span + (arm * TAU) / 3;
+  const y = (s - 0.5) * VORTEX_HEIGHT + dy;
+  return tiltX({ x: Math.cos(phi) * r, y, z: Math.sin(phi) * r }, VORTEX_TILT);
 }
 
-/** 盘面上的同心环（极坐标网格的纬线），r 是归一化半径。 */
-function galaxyRing(a, r) {
-  return spinY(tiltX({ x: Math.cos(a) * r, y: -0.02, z: Math.sin(a) * r }, DISK_TILT), DISK_YAW);
-}
+// ——— 双螺旋 ———
+// 圆柱体内的两条主链 + 链间横档；圆柱内部也被星点填满，不只剩两条线。
+const HELIX_R = 0.5;
+const HELIX_H = 1.72;
+const HELIX_SPINS = 2.2;
+const HELIX_TUBE = 0.15;
 
-/** 核心：一个略微压扁的小球，从任何角度看都有体积。 */
-function bulgeAt(i, count) {
-  const p = fibonacci(i, Math.max(1, count), 0.7);
-  const rad = 0.17;
-  return tiltX({ x: p.x * rad, y: p.y * rad - 0.03, z: p.z * rad }, DISK_TILT * 0.55);
+/** 双螺旋第 chain 条主链在高度 t∈[0,1] 处的中心点。 */
+function helixAt(t, chain) {
+  const theta = t * TAU * HELIX_SPINS + chain * Math.PI;
+  return { x: Math.cos(theta) * HELIX_R, y: (t - 0.5) * HELIX_H, z: Math.sin(theta) * HELIX_R };
 }
 
 // ——— 星环 ———
-// 真正的环面：主环半径上叠一圈起伏，节点沿管壁螺旋缠绕。
+// 真正的环面：主环半径上叠一圈起伏，星点填满整根环管。
 const RING_R = 0.64;
 const RING_TUBE = 0.27;
 const RING_TILT = 0.95;
@@ -139,10 +140,10 @@ function ringAt(u, v) {
 // 四层星环朝不同方向交织：近水平、近竖直、斜交、反竖直，
 // 从任何角度看都有环穿过视线，不会退化成叠在一起的扁椭圆。
 const RIPPLE_RINGS = [
-  { r: 0.42, y: -0.26, pitch: 0.3, yaw: 0.0, alpha: 0.62 },
-  { r: 0.66, y: -0.08, pitch: 1.28, yaw: 0.55, alpha: 0.55 },
-  { r: 0.9, y: 0.12, pitch: 0.62, yaw: 1.9, alpha: 0.48 },
-  { r: 1.14, y: 0.3, pitch: -1.16, yaw: 0.2, alpha: 0.42 }
+  { r: 0.4, y: -0.2, pitch: 0.3, yaw: 0.0, alpha: 0.5 },
+  { r: 0.6, y: -0.05, pitch: 1.28, yaw: 0.55, alpha: 0.44 },
+  { r: 0.8, y: 0.1, pitch: 0.62, yaw: 1.9, alpha: 0.38 },
+  { r: 1.0, y: 0.2, pitch: -1.16, yaw: 0.2, alpha: 0.32 }
 ];
 
 function rippleAt(k, a) {
@@ -167,8 +168,184 @@ function binaryAt(t) {
 }
 
 /**
- * 形状上第 i 个点的单位坐标（大致落在 [-1,1] 的立方体内）。
- * 所有形状都带 z 深度或立体骨架，不再是贴在屏幕上的平面图案。
+ * 体积采样：形状内部第 i 个点。
+ * 默认按形状特征分布（星尘用）；anchor=true 时在体积内均匀分层，
+ * 供课程锚点使用，保证节点不会整队贴在轮廓线上。
+ * @param {string} shape
+ * @param {number} i
+ * @param {number} count
+ * @param {boolean} anchor
+ */
+export function shapeVolumePoint(shape, i, count, anchor = false) {
+  const n = Math.max(1, count);
+  if (anchor) return anchorVolumePoint(shape, i, n);
+  switch (shape) {
+    case 'vortex': {
+      // 六成点落在三条旋臂的厚光带上，四成散进纺锤体内：近处有臂、深处有尘。
+      const armShare = Math.max(4, Math.round(n * 0.62));
+      if (i < armShare) {
+        const s = jitter(i, 31);
+        const arm = i % 3;
+        const dr = (jitter(i, 32) - 0.5) * 0.34;
+        const dy = (jitter(i, 33) - 0.5) * 0.24;
+        return vortexArm(s, arm, dr, dy);
+      }
+      const s = jitter(i, 34);
+      const r = Math.sqrt(jitter(i, 35)) * vortexRadius(s) * 0.94;
+      const phi = jitter(i, 36) * TAU + s * TAU * VORTEX_SPINS;
+      return tiltX(
+        { x: Math.cos(phi) * r, y: (s - 0.5) * VORTEX_HEIGHT, z: Math.sin(phi) * r },
+        VORTEX_TILT
+      );
+    }
+    case 'helix': {
+      // 七成沿两条主链的厚管，三成填进圆柱内部，展开后不会只剩两条线。
+      const onChain = Math.max(4, Math.round(n * 0.7));
+      if (i < onChain) {
+        const chain = i % 2;
+        const t = jitter(i, 51);
+        const rho = Math.cbrt(jitter(i, 52)) * HELIX_TUBE;
+        const a = jitter(i, 53) * TAU;
+        const theta = t * TAU * HELIX_SPINS + chain * Math.PI;
+        return {
+          x: Math.cos(theta) * HELIX_R + Math.cos(a) * rho,
+          y: (t - 0.5) * HELIX_H + (jitter(i, 54) - 0.5) * rho * 0.8,
+          z: Math.sin(theta) * HELIX_R + Math.sin(a) * rho
+        };
+      }
+      const rr = Math.sqrt(jitter(i, 55)) * HELIX_R * 0.92;
+      const ph = jitter(i, 56) * TAU;
+      return {
+        x: Math.cos(ph) * rr,
+        y: (jitter(i, 57) - 0.5) * HELIX_H * 0.94,
+        z: Math.sin(ph) * rr
+      };
+    }
+    case 'torus': {
+      // 星环：主环、管壁两个方向各取随机相位，再在管截面内均匀落点。
+      const u = jitter(i, 61) * TAU;
+      const v = jitter(i, 62) * TAU;
+      const rho = Math.cbrt(jitter(i, 63)) * RING_TUBE;
+      const wave = Math.sin(u * 2) * 0.18;
+      const cr = RING_R + rho * Math.cos(v);
+      return tiltX(
+        { x: cr * Math.cos(u), y: wave + rho * Math.sin(v) * 0.92, z: cr * Math.sin(u) },
+        RING_TILT
+      );
+    }
+    case 'lattice': {
+      // 立方体体积内均匀取点，再往最近的晶格结点轻靠一下，保留方格感。
+      const cell = LATTICE_SIZE / 3;
+      const half = LATTICE_SIZE / 2;
+      const snap = (v) => {
+        const g = Math.min(half, Math.max(-half, Math.round(v / cell) * cell));
+        return v + (g - v) * 0.42;
+      };
+      return tiltX(
+        {
+          x: snap((jitter(i, 71) - 0.5) * LATTICE_SIZE),
+          y: snap((jitter(i, 72) - 0.5) * LATTICE_SIZE),
+          z: snap((jitter(i, 73) - 0.5) * LATTICE_SIZE)
+        },
+        LATTICE_TILT
+      );
+    }
+    case 'wave': {
+      // 星波：球状波体内均匀铺满星点，高度沿波面轻轻起伏。
+      const r = Math.cbrt(jitter(i, 81)) * 1.04;
+      const cosT = 1 - 2 * jitter(i, 82);
+      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const phi = jitter(i, 83) * TAU;
+      const y = cosT * r + Math.sin(phi * 3 + r * 6) * 0.07;
+      return { x: sinT * Math.cos(phi) * r, y, z: sinT * Math.sin(phi) * r };
+    }
+    case 'binary': {
+      // 双星：大部分点沿着 8 字轨道填成厚光管，少量聚在两颗主星旁。
+      const starShare = Math.max(2, Math.round(n * 0.1));
+      if (i < starShare) {
+        const side = i % 2;
+        const c = binaryAt(side ? Math.PI / 2 : (3 * Math.PI) / 2);
+        const dir = fibonacci(i, starShare, 0.2);
+        const rad = Math.cbrt(jitter(i, 91)) * 0.2;
+        return { x: c.x + dir.x * rad, y: c.y + dir.y * rad, z: c.z + dir.z * rad };
+      }
+      const t = jitter(i, 92) * TAU;
+      const p = binaryAt(t);
+      const thick = Math.cbrt(jitter(i, 93)) * 0.17;
+      const a = jitter(i, 94) * TAU;
+      return {
+        x: p.x + Math.cos(a) * thick,
+        y: p.y + (jitter(i, 95) - 0.5) * thick,
+        z: p.z + Math.sin(a) * thick
+      };
+    }
+    case 'sphere':
+    default:
+      return fibonacci(i, n, 0.4);
+  }
+}
+
+/**
+ * 课程锚点：在形状体积内均匀分层，而不是贴着骨架线排队。
+ * 高度 / 半径 / 方位各用一组错开的低差异序列，少量课程也铺得开。
+ */
+function anchorVolumePoint(shape, i, count) {
+  switch (shape) {
+    case 'vortex': {
+      const s = (i + 0.5) / count;
+      const rho = Math.sqrt((i * 0.6180339887 + 0.23) % 1);
+      const phi = i * GOLDEN + s * TAU * VORTEX_SPINS;
+      const r = rho * vortexRadius(s) * 0.94;
+      return tiltX(
+        { x: Math.cos(phi) * r, y: (s - 0.5) * VORTEX_HEIGHT, z: Math.sin(phi) * r },
+        VORTEX_TILT
+      );
+    }
+    case 'helix': {
+      const t = (i + 0.5) / count;
+      const phi = i * GOLDEN;
+      const r = Math.sqrt((i * 0.6180339887 + 0.31) % 1) * HELIX_R * 0.94;
+      return { x: Math.cos(phi) * r, y: (t - 0.5) * HELIX_H * 0.94, z: Math.sin(phi) * r };
+    }
+    case 'torus': {
+      const u = (i * GOLDEN) % TAU;
+      const v = (i * 2.3999632297) % TAU;
+      const rho = Math.cbrt((i * 0.6180339887 + 0.41) % 1) * RING_TUBE;
+      const wave = Math.sin(u * 2) * 0.18;
+      const cr = RING_R + rho * Math.cos(v);
+      return tiltX(
+        { x: cr * Math.cos(u), y: wave + rho * Math.sin(v) * 0.92, z: cr * Math.sin(u) },
+        RING_TILT
+      );
+    }
+    case 'lattice': {
+      const x = (((i * 0.6180339887 + 0.17) % 1) - 0.5) * LATTICE_SIZE;
+      const y = (((i * 0.7548776662 + 0.43) % 1) - 0.5) * LATTICE_SIZE;
+      const z = (((i * 0.5698402910 + 0.71) % 1) - 0.5) * LATTICE_SIZE;
+      return tiltX({ x, y, z }, LATTICE_TILT);
+    }
+    case 'wave': {
+      const f = fibonacci(i, count, 0.7);
+      const r = Math.cbrt((i + 0.6) / (count + 0.2)) * 1.02;
+      const y = f.y * r + Math.sin(f.x * 4 + f.z * 4) * 0.06;
+      return { x: f.x * r, y, z: f.z * r };
+    }
+    case 'binary': {
+      const t = ((i + 0.5) / count) * TAU;
+      const p = binaryAt(t);
+      const f = fibonacci(i, count, 0.9);
+      const off = 0.14;
+      return { x: p.x + f.x * off, y: p.y + f.y * off, z: p.z + f.z * off };
+    }
+    case 'sphere':
+    default:
+      return fibonacci(i, count, 0.4);
+  }
+}
+
+/**
+ * 形状轮廓第 i 个点的单位坐标（大致落在 [-1,1] 的立方体内）。
+ * 用于形状图标：沿轮廓/骨架采样，保证每个形状的图标一眼可辨。
  * @param {string} shape
  * @param {number} i
  * @param {number} count
@@ -176,24 +353,15 @@ function binaryAt(t) {
 export function shapePoint(shape, i, count) {
   const n = Math.max(1, count);
   switch (shape) {
-    case 'galaxy': {
-      // 旋涡星云：大部分星尘沿两条螺旋臂铺开，其余聚成中心核球。
-      const armCount = Math.max(4, Math.round(n * 0.75));
-      if (i < armCount) {
-        const per = Math.max(1, Math.ceil(armCount / 2));
-        const u = (Math.floor(i / 2) + 0.5) / per;
-        const p = diskAt(Math.min(1, u), i % 2);
-        const spread = 0.015 + u * 0.04;
-        return {
-          x: p.x + (jitter(i, 7) - 0.5) * spread,
-          y: p.y + (jitter(i, 9) - 0.5) * spread,
-          z: p.z + (jitter(i, 11) - 0.5) * spread
-        };
-      }
-      return bulgeAt(i - armCount, n - armCount);
+    case 'vortex': {
+      // 星涡：三条旋臂按高度均布。
+      const arm = i % 3;
+      const per = Math.max(1, Math.ceil(n / 3));
+      const s = Math.min(1, (Math.floor(i / 3) + 0.5) / per);
+      return vortexArm(s, arm);
     }
     case 'helix': {
-      // DNA：两条主链（占 2/3 点）+ 碱基对横档（占 1/3 点）。
+      // 双螺旋：两条主链（占 2/3 点）+ 链间横档（占 1/3 点）。
       const chainCount = Math.max(4, Math.round(n * 0.66));
       const rungCount = Math.max(2, n - chainCount);
       if (i < chainCount) {
@@ -201,29 +369,25 @@ export function shapePoint(shape, i, count) {
         const k = Math.floor(i / 2);
         const per = Math.max(1, Math.ceil(chainCount / 2));
         const t = per <= 1 ? 0.5 : (k + 0.5) / per;
-        const theta = t * TAU * 2.2 + chain * Math.PI;
-        return { x: Math.cos(theta) * 0.5, y: (t - 0.5) * 1.72, z: Math.sin(theta) * 0.5 };
+        return helixAt(t, chain);
       }
-      // 横档：在同一高度上连接两条链，像 DNA 的碱基对阶梯。
+      // 横档：在同一高度上连接两条链，像一道盘旋的阶梯。
       const j = i - chainCount;
       const perRung = 3;
       const rung = Math.floor(j / perRung);
       const u = ((j % perRung) + 0.5) / perRung;
       const totalRungs = Math.max(1, Math.ceil(rungCount / perRung));
       const t = (rung + 0.5) / totalRungs;
-      const theta = t * TAU * 2.2;
-      const ax = Math.cos(theta) * 0.5;
-      const az = Math.sin(theta) * 0.5;
-      const bx = Math.cos(theta + Math.PI) * 0.5;
-      const bz = Math.sin(theta + Math.PI) * 0.5;
+      const a = helixAt(t, 0);
+      const b = helixAt(t, 1);
       return {
-        x: ax + (bx - ax) * u,
-        y: (t - 0.5) * 1.72,
-        z: az + (bz - az) * u
+        x: a.x + (b.x - a.x) * u,
+        y: a.y,
+        z: a.z + (b.z - a.z) * u
       };
     }
     case 'torus': {
-      // 星环：星尘铺满整个环面，绕主环与绕管壁各取一个黄金角相位。
+      // 星环：主环与管壁各取一个黄金角相位。
       const u = ((i + 0.5) / n) * TAU;
       const v = (i * GOLDEN + 0.7) % TAU;
       return ringAt(u, v);
@@ -237,11 +401,11 @@ export function shapePoint(shape, i, count) {
       const [ax, ay, az, bx, by, bz] = LATTICE_EDGES[seg];
       return tiltX(
         {
-          x: (ax + (bx - ax) * t - 0.5) * 0.9,
-          y: (ay + (by - ay) * t - 0.5) * 0.9,
-          z: (az + (bz - az) * t - 0.5) * 0.9
+          x: (ax + (bx - ax) * t - 0.5) * LATTICE_SIZE,
+          y: (ay + (by - ay) * t - 0.5) * LATTICE_SIZE,
+          z: (az + (bz - az) * t - 0.5) * LATTICE_SIZE
         },
-        0.5
+        LATTICE_TILT
       );
     }
     case 'wave': {
@@ -262,69 +426,8 @@ export function shapePoint(shape, i, count) {
 }
 
 /**
- * 骨架路径：t ∈ [0,1] 映射到形状上的一点。
- * 节点沿这条路径生长，父子相邻、整棵树跟着形状走。
- */
-export function shapePath(shape, t) {
-  const u = Math.min(1, Math.max(0, t));
-  switch (shape) {
-    case 'galaxy': {
-      // 前半程沿臂 A 从核心荡到外缘，后半程沿臂 B 荡回核心。
-      const arm = u < 0.5 ? 0 : 1;
-      const s = u < 0.5 ? u * 2 : (1 - u) * 2;
-      return diskAt(s, arm);
-    }
-    case 'helix': {
-      // 前半程走链 A 由下到上，后半程走链 B 由上到下，形成完整的双链环。
-      const chain = u < 0.5 ? 0 : 1;
-      const s = u < 0.5 ? u * 2 : (1 - u) * 2;
-      const theta = s * TAU * 2.2 + chain * Math.PI;
-      return { x: Math.cos(theta) * 0.5, y: (s - 0.5) * 1.72, z: Math.sin(theta) * 0.5 };
-    }
-    case 'torus': {
-      // 节点沿主环前进，同时绕管壁转五圈：整条节点带缠满环状管面，
-      // 管的外侧、内侧、上下缘都有节点，而不是全部挤在管壁的一条线上。
-      return ringAt(u * TAU, u * TAU * 5 + 0.9);
-    }
-    case 'lattice': {
-      // 沿 12 条棱串行，走完整个立方线框。
-      const seg = Math.min(LATTICE_EDGES.length - 1, Math.floor(u * LATTICE_EDGES.length));
-      const s = u * LATTICE_EDGES.length - seg;
-      const [ax, ay, az, bx, by, bz] = LATTICE_EDGES[seg];
-      return tiltX(
-        {
-          x: (ax + (bx - ax) * s - 0.5) * 0.9,
-          y: (ay + (by - ay) * s - 0.5) * 0.9,
-          z: (az + (bz - az) * s - 0.5) * 0.9
-        },
-        0.5
-      );
-    }
-    case 'wave': {
-      // 每四分之一程绕完一层环，整条路径是一级级向外荡开的涟漪。
-      const k = Math.min(RIPPLE_RINGS.length - 1, Math.floor(u * RIPPLE_RINGS.length));
-      return rippleAt(k, (u * RIPPLE_RINGS.length - k) * TAU);
-    }
-    case 'binary':
-      // 沿三维 8 字轨道走完整一圈，两片叶瓣各承载一部分节点。
-      return binaryAt(u * TAU);
-    case 'sphere':
-    default:
-      return fibonacci(Math.round(u * 63), 64, 0.4);
-  }
-}
-
-/** 骨架路径在 t 处的单位切向，用于把节点云压到骨架附近。 */
-export function shapeTangent(shape, t) {
-  const d = 0.002;
-  const a = shapePath(shape, Math.max(0, t - d));
-  const b = shapePath(shape, Math.min(1, t + d));
-  return unitize({ x: b.x - a.x, y: b.y - a.y, z: b.z - a.z });
-}
-
-/**
  * 骨架折线：返回一组单位坐标折线，WebGL 场景把它画成淡淡的星线。
- * 星尘点负责氛围，折线负责让形状轮廓一眼可辨，节点沿折线生长。
+ * 星尘负责氛围，折线负责让形状轮廓一眼可辨；节点本身在体积里生长，不再贴在线上。
  * @param {string} shape
  * @param {number} detail 每条曲线的采样段数
  */
@@ -336,66 +439,59 @@ export function shapeSkeleton(shape, detail = 90) {
     lines.push(alpha == null ? pts : { pts, alpha });
   };
   switch (shape) {
-    case 'galaxy': {
-      // 旋涡星云：两条螺旋臂各由三条细线叠成光带，再加盘面同心环，
-      // 像一张斜放的极坐标网格——螺旋是臂，同心环是纬，一眼能读出星盘几何。
-      for (let arm = 0; arm < 2; arm++) {
-        for (const off of [-0.035, 0, 0.035]) {
-          line((t) => galaxySpiral(t, arm, off), 200, off === 0 ? 0.95 : 0.42);
-        }
+    case 'vortex': {
+      // 星涡：三条旋臂只绕四分之三圈，留一道开口，投影出来是盘旋的光弧，
+      // 而不是一圈圈闭合椭圆；再把中段纬环和上下收口的小环补上，纺锤轮廓就出来了。
+      for (let arm = 0; arm < 3; arm++) {
+        line((t) => vortexArm(t, arm, 0, 0, TAU * 0.78), 160, arm === 0 ? 0.8 : 0.62);
       }
-      for (const rr of [0.3, 0.55, 0.8, 1.02]) {
-        line((t) => galaxyRing(t * TAU, rr), 120, rr > 1 ? 0.3 : 0.22);
+      for (const s of [0.5, 0.16, 0.84]) {
+        line(
+          (t) => {
+            const r = vortexRadius(s) * (s === 0.5 ? 1.01 : 0.9);
+            return tiltX(
+              { x: Math.cos(t * TAU) * r, y: (s - 0.5) * VORTEX_HEIGHT, z: Math.sin(t * TAU) * r },
+              VORTEX_TILT
+            );
+          },
+          72,
+          s === 0.5 ? 0.24 : 0.14
+        );
       }
-      // 核球：一圈亮环，中心体积交给星尘团。
-      line((t) => galaxyRing(t * TAU, 0.12), 48, 0.5);
       break;
     }
     case 'helix': {
       // 两条主链
       for (let chain = 0; chain < 2; chain++) {
-        line((t) => {
-          const theta = t * TAU * 2.2 + chain * Math.PI;
-          return { x: Math.cos(theta) * 0.5, y: (t - 0.5) * 1.72, z: Math.sin(theta) * 0.5 };
-        });
+        line((t) => helixAt(t, chain), detail, chain === 0 ? 0.9 : 0.72);
       }
-      // 碱基对横档
+      // 链间横档
       const rungs = 6;
       for (let k = 0; k < rungs; k++) {
         const t = (k + 0.5) / rungs;
-        const theta = t * TAU * 2.2;
-        const y = (t - 0.5) * 1.72;
-        lines.push({
-          pts: [
-            { x: Math.cos(theta) * 0.5, y, z: Math.sin(theta) * 0.5 },
-            { x: Math.cos(theta + Math.PI) * 0.5, y, z: Math.sin(theta + Math.PI) * 0.5 }
-          ],
-          alpha: 0.55
-        });
+        const a = helixAt(t, 0);
+        const b = helixAt(t, 1);
+        lines.push({ pts: [a, b], alpha: 0.55 });
       }
       break;
     }
     case 'torus': {
-      // 环面网格：四圈纬线（外缘、管中、内缘、另一侧管中）铺开主环，
-      // 十六道经线沿管壁绕一整圈，把整个甜甜圈完整包住。
-      for (const v of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
-        line(
-          (t) => ringAt(t * TAU, v),
-          120,
-          v === 0 || Math.abs(v - Math.PI) < 0.01 ? 0.45 : 0.22
-        );
+      // 环面只留两条主环（外缘 v=0、内缘 v=π）加八道半圈经线，把“甜甜圈”的
+      // 内外圈与管壁勾出来；经线不再绕整圈，投影不会糊成一张网格。
+      for (const v of [0, Math.PI]) {
+        line((t) => ringAt(t * TAU, v), 140, v === 0 ? 0.45 : 0.34);
       }
-      for (let k = 0; k < 16; k++) {
-        const u = (k / 16) * TAU;
-        line((t) => ringAt(u, t * TAU), 24, k % 4 === 0 ? 0.38 : 0.2);
+      for (let k = 0; k < 6; k++) {
+        const u = (k / 6) * TAU;
+        line((t) => ringAt(u, t * Math.PI), 20, 0.12);
       }
       break;
     }
     case 'lattice':
       for (const [ax, ay, az, bx, by, bz] of LATTICE_EDGES) {
         lines.push([
-          tiltX({ x: (ax - 0.5) * 0.9, y: (ay - 0.5) * 0.9, z: (az - 0.5) * 0.9 }, 0.5),
-          tiltX({ x: (bx - 0.5) * 0.9, y: (by - 0.5) * 0.9, z: (bz - 0.5) * 0.9 }, 0.5)
+          tiltX({ x: (ax - 0.5) * LATTICE_SIZE, y: (ay - 0.5) * LATTICE_SIZE, z: (az - 0.5) * LATTICE_SIZE }, LATTICE_TILT),
+          tiltX({ x: (bx - 0.5) * LATTICE_SIZE, y: (by - 0.5) * LATTICE_SIZE, z: (bz - 0.5) * LATTICE_SIZE }, LATTICE_TILT)
         ]);
       }
       break;
@@ -468,52 +564,12 @@ export function shapeSkeleton(shape, detail = 90) {
   return lines;
 }
 
-/**
- * 把随机方向压到某个倾斜盘面内，让章节 / 知识点云沿形状骨架铺开，
- * 而不是围着课程点长成一团球。
- */
-function planeDir(angle, dir, tangent = 1.3, normal = 0) {
-  const n = tiltX({ x: 0, y: 1, z: 0 }, angle);
-  const d = dir.x * n.x + dir.y * n.y + dir.z * n.z;
-  const tx = dir.x - n.x * d;
-  const ty = dir.y - n.y * d;
-  const tz = dir.z - n.z * d;
-  const len = Math.hypot(tx, ty, tz) || 1;
-  return {
-    x: (tx / len) * tangent,
-    y: (ty / len) * tangent + n.y * normal,
-    z: (tz / len) * tangent + n.z * normal
-  };
-}
-
-/**
- * 章节 / 知识点云围绕课程散开的方向修正：让云也贴合形状的立体轮廓。
- * 现在节点主要走 shapePath 布局，这里保留给球形以外的散点与 puff 使用。
- */
-export function shapeCloudDir(shape, dir) {
-  switch (shape) {
-    case 'galaxy':
-      return planeDir(DISK_TILT, dir, 1.15, 0.28);
-    case 'helix':
-      return { x: dir.x * 0.7, y: dir.y * 1.1, z: dir.z * 0.7 };
-    case 'torus':
-      return planeDir(0.95, dir, 1.0, 0.3);
-    case 'wave':
-      return { x: dir.x * 1.6, y: dir.y * 0.8, z: dir.z * 1.6 };
-    case 'binary':
-      return dir;
-    case 'lattice':
-    default:
-      return dir;
-  }
-}
-
 // ——— 每形状私有的几何形变 ———
 // 静默效果不再用同一种“向外膨胀”套所有形状：每种 3D 样式按自己的几何结构动。
 // 输入输出都是世界坐标；time 为秒，scale 是当前骨架的外半径，strength ∈ [0,1] 负责渐入。
 const IDLE_LABELS = {
   sphere: '呼吸',
-  galaxy: '旋涌',
+  vortex: '旋涌',
   helix: '扭转',
   torus: '环流',
   lattice: '声子',
@@ -523,15 +579,15 @@ const IDLE_LABELS = {
 
 const IDLE_NOTES = {
   sphere: '呼吸 = 整个星球沿半径同步胀缩，球面各层一起起伏',
-  galaxy: '旋涌 = 星盘绕倾斜法线差速旋转，内圈快外圈慢，两条旋臂被越拉越弯',
-  helix: '扭转 = 一道行波沿中轴传过双链，螺旋与碱基对横档跟着翻卷',
+  vortex: '旋涌 = 三条旋臂绕纺锤中轴差速旋转，内圈快外圈慢，漩涡缓缓翻卷',
+  helix: '扭转 = 一道行波沿中轴传过双链，两条主链与链间横档跟着翻卷',
   torus: '环流 = 星尘沿管壁切向环流，环面像被一圈圈拧动',
   lattice: '声子 = 疏密行波沿晶格棱传递，节点在棱上轻声振动',
   wave: '涟漪 = 波峰从波心一圈圈向外荡开，环层随之起伏',
   binary: '进动 = 轨道面缓慢进动，两片叶瓣上下交错浮动'
 };
 
-/** 绕任意单位轴旋转（Rodrigues），用于星系差速旋转与星环环流。 */
+/** 绕任意单位轴旋转（Rodrigues），用于星涡差速旋转与星环环流。 */
 function axisAngle(p, axis, angle) {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -548,14 +604,14 @@ function axisAngle(p, axis, angle) {
   };
 }
 
-/** 星系盘的法线：盘面先倾斜再偏转，法线走同一套旋转。 */
-const GALAXY_AXIS = unitize(spinY(tiltX({ x: 0, y: 1, z: 0 }, DISK_TILT), DISK_YAW));
+/** 星涡的中轴（随漩涡一起倾斜）。 */
+const VORTEX_AXIS = unitize(tiltX({ x: 0, y: 1, z: 0 }, VORTEX_TILT));
 
 /** 晶格的三根棱方向（随晶格骨架一起倾斜），形变沿最近的那根棱振动。 */
 const LATTICE_AXES = [
-  unitize(tiltX({ x: 1, y: 0, z: 0 }, 0.5)),
-  unitize(tiltX({ x: 0, y: 1, z: 0 }, 0.5)),
-  unitize(tiltX({ x: 0, y: 0, z: 1 }, 0.5))
+  unitize(tiltX({ x: 1, y: 0, z: 0 }, LATTICE_TILT)),
+  unitize(tiltX({ x: 0, y: 1, z: 0 }, LATTICE_TILT)),
+  unitize(tiltX({ x: 0, y: 0, z: 1 }, LATTICE_TILT))
 ];
 
 /**
@@ -573,17 +629,17 @@ export function shapeIdlePoint(shape, p, time, scale, strength) {
   const R = scale || 1;
 
   switch (shape) {
-    case 'galaxy': {
-      // 旋涌：整片星盘绕倾斜法线缓慢自转，只保留很轻的差速——旋臂随盘一起转动，
-      // 几何轮廓始终清晰，而不是把节点甩出去织成乱线。
-      const r = Math.hypot(p.x, p.y, p.z) / R;
-      const omega = 0.075 + 0.03 / (1 + r);
-      const swirl = axisAngle(p, GALAXY_AXIS, s * omega * time);
-      const pulse = 1 + s * 0.02 * Math.sin(time * 0.9);
+    case 'vortex': {
+      // 旋涌：三条旋臂绕纺锤中轴差速旋转，只保留很轻的差速——漩涡始终在翻卷，
+      // 但节点不会被甩出去织成乱线。
+      const r = Math.hypot(p.x, p.z) / R;
+      const omega = 0.09 + 0.05 / (1 + r * 2);
+      const swirl = axisAngle(p, VORTEX_AXIS, s * omega * time);
+      const pulse = 1 + s * 0.015 * Math.sin(time * 0.8);
       return { x: swirl.x * pulse, y: swirl.y * pulse, z: swirl.z * pulse };
     }
     case 'helix': {
-      // DNA：扭转角沿 Y 轴滑行，形成一道从下往上（或反向）传过的行波。
+      // 双螺旋：扭转角沿 Y 轴滑行，形成一道从下往上（或反向）传过的行波。
       const y = p.y / R;
       const wave = time * 1.3 - y * 4.5;
       const phi = s * 0.35 * Math.sin(wave);
@@ -612,7 +668,7 @@ export function shapeIdlePoint(shape, p, time, scale, strength) {
     }
     case 'lattice': {
       // 晶格：先逆倾斜回立方体坐标，找离节点最近的那根棱，让疏密波沿棱传递。
-      const local = tiltX(p, -0.5);
+      const local = tiltX(p, -LATTICE_TILT);
       const ux = local.x / R;
       const uy = local.y / R;
       const uz = local.z / R;
@@ -665,6 +721,8 @@ function loadShape() {
     let value = localStorage.getItem(STORE_KEY);
     // 旧版本存过“知识树”与“玫瑰”，现在这两项已移除，回落到默认球形。
     if (value === 'tree' || value === 'rose') value = 'sphere';
+    // 旧的“旋涡星云”已由“星涡”取代，老用户的偏好跟着迁移过去。
+    if (value === 'galaxy') value = 'vortex';
     if (SHAPES.some((s) => s.id === value)) ui.shape = value;
   } catch (e) {
     /* 隐私模式 / 存储不可用时保持默认球形。 */
