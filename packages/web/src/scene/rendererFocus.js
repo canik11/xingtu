@@ -7,7 +7,7 @@ import { worldToScreen } from '../camera.js';
 import { drawSpace, drawVignette, drawGrain } from './space.js';
 import { drawAmbient } from './ambient.js';
 import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_R, OUTER_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
-import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
+import { edgeIsMastered, edgeRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
 import { hasMathLabel, stripMathDelimiters, mathLabelOf, renderLabelCanvas } from '../math/label-math.js';
 
@@ -230,21 +230,10 @@ function drawEdges(ctx, t, graph) {
     alpha = clamp(alpha * scaledAppearance().edgeBrightness, 0, 0.66) * appear;
     if (alpha <= 0.004) continue;
     const goldEdge = edgeIsMastered(e.pa.entity, e.pb.entity);
-    const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-    const rgb = edgeRgb;
+    const rgb = edgeRgb(e.pa.entity, e.pb.entity);
     const dashed = e.pa.kind === 'external' || e.pb.kind === 'external';
-    const glowWidth = active ? 8 : 5.2;
-    const glowAlpha = Math.min(1, goldEdge ? Math.min(0.3, alpha * 0.24) : alpha * 0.16);
     const mainWidth = active ? 1.45 : 0.95;
     const mainAlpha = Math.min(1, goldEdge ? Math.min(0.8, alpha * 1.08) : alpha);
-    ctx.strokeStyle = rgba(rgb, glowAlpha);
-    ctx.lineWidth = glowWidth;
-    ctx.setLineDash(dashed ? [9, 7] : []);
-    ctx.beginPath();
-    ctx.moveTo(pa.x, pa.y);
-    ctx.lineTo(pb.x, pb.y);
-    ctx.stroke();
-
     ctx.strokeStyle = rgba(rgb, mainAlpha);
     ctx.lineWidth = mainWidth;
     ctx.setLineDash(dashed ? [9, 7] : e.kind === 'topic' ? [5, 4] : []);

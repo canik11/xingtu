@@ -11,6 +11,8 @@ import { draw3D } from './renderer3d.js';
 import { drawFocus } from './rendererFocus.js';
 import { transitionAt, endTransition } from './transition.js';
 import { getLevel } from '../hierarchy.js';
+import { edgeRgb, rgba } from '../mastery.js';
+import { getEntity } from '../outline.js';
 
 const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
@@ -182,14 +184,8 @@ function drawEdges(ctx, t) {
     const pb = worldToScreen(B2.x, B2.y);
     if (!segmentVisible(pa, pb)) continue;
 
-    ctx.strokeStyle = `rgba(150,192,255,${alpha * 0.15})`;
-    ctx.lineWidth = active ? 9 : 6;
-    ctx.beginPath();
-    ctx.moveTo(pa.x, pa.y);
-    ctx.lineTo(pb.x, pb.y);
-    ctx.stroke();
-
-    ctx.strokeStyle = `rgba(228,242,255,${alpha})`;
+    const rgb = edgeRgb(getEntity(A.id), getEntity(B.id));
+    ctx.strokeStyle = rgba(rgb, alpha);
     ctx.lineWidth = active ? 1.5 : 1.05;
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);

@@ -330,6 +330,15 @@ export function edgeIsMastered(a, b) {
   return isMastered(la > lb ? a : b);
 }
 
+/** 关系线的掌握比例：同级取两端平均，上下级只看下级（章节/知识点）。 */
+export function edgeMasteryRatio(a, b) {
+  if (!a || !b) return 0;
+  const la = Number(a.level) || 0;
+  const lb = Number(b.level) || 0;
+  if (la === lb) return (masteryFor(a) + masteryFor(b)) / 2;
+  return masteryFor(la > lb ? a : b);
+}
+
 /** 关系线取色：上下级用下级所属课程；同级不同课程取平均。 */
 function edgePaletteRgb(a, b, key) {
   const pa = appearanceColors(a)[key];
@@ -352,6 +361,17 @@ export function edgeDefaultRgb(a, b) {
 /** 掌握关系线的颜色：跟随节点掌握色。 */
 export function edgeMasteredRgb(a, b) {
   return edgePaletteRgb(a, b, 'masteredRgb');
+}
+
+/**
+ * 关系线实际颜色：和节点颜色同一套逻辑，
+ * 从默认色按掌握比例插值到掌握色，而不是非金即白地跳变。
+ */
+export function edgeRgb(a, b) {
+  const ratio = edgeMasteryRatio(a, b);
+  const from = edgePaletteRgb(a, b, 'defaultRgb');
+  const to = edgePaletteRgb(a, b, 'masteredRgb');
+  return from.map((v, i) => Math.round(v + (to[i] - v) * ratio));
 }
 
 /** 兼容旧调用：按 RGBA 字符串输出。 */

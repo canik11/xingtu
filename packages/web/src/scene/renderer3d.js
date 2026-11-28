@@ -10,7 +10,7 @@ import {
   sceneEdges,
   innerSelectionSet
 } from '../hierarchy.js';
-import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
+import { edgeIsMastered, edgeRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
 import { pathOf, getEntity, getOutline, chaptersOf, pointsOf } from '../outline.js';
 import { data } from '../store.js';
@@ -178,19 +178,12 @@ function drawEdges3D(ctx, t, edges) {
     if (ui.searchTerm && ui.level === 'sphere') alpha *= 0.25;
     alpha = clamp(active ? alpha : alpha * style.edgeBrightness, 0, active ? 1 : 0.66) * beat;
     const goldEdge = edgeIsMastered(e.pa.node, e.pb.node);
-    const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.node, e.pb.node) : edgeDefaultRgb(e.pa.node, e.pb.node);
-    const edgeColor = active ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb;
+    const baseColor = edgeRgb(e.pa.node, e.pb.node);
+    const edgeColor = active ? baseColor.map((c) => Math.min(255, c + 60)) : baseColor;
 
     // 课程之间的关系线用虚线，和课程内部的层级实线区分开。
     ctx.save();
     if (e.kind === 'top') ctx.setLineDash([9, 7]);
-    ctx.strokeStyle = rgba(edgeColor, goldEdge ? Math.min(0.34, alpha * 0.24) : active ? 0.26 : alpha * 0.16);
-    ctx.lineWidth = 5.2;
-    ctx.beginPath();
-    ctx.moveTo(pa.x, pa.y);
-    ctx.lineTo(pb.x, pb.y);
-    ctx.stroke();
-
     ctx.strokeStyle = rgba(edgeColor, goldEdge ? Math.min(0.86, alpha * 1.08) : Math.min(1, alpha));
     ctx.lineWidth = 0.95;
     ctx.beginPath();

@@ -1,4 +1,4 @@
-// WebGL 场景：星轨 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
+﻿// WebGL 场景：星轨 + 荧光粒子 + 3D/局部知识图，统一交给 PixiJS 批处理。
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import { TAU, clamp, mod } from '@starmap/core';
 import { cam, ui, view } from '../state.js';
@@ -6,7 +6,7 @@ import { MAX_SCALE, worldToScreen } from '../camera.js';
 import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet } from '../hierarchy.js';
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
 import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
-import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
+import { appearanceConfig, edgeIsMastered, edgeRgb, masteryRgb, scaledAppearance } from '../mastery.js';
 import { pathOf, getEntity, getOutline, chaptersOf, pointsOf } from '../outline.js';
 import { data } from '../store.js';
 import { GLBackdrop } from './gl-backdrop.js';
@@ -239,11 +239,9 @@ class WebGLScene {
     this.skeletonShape = null;
     this.skeletonLines = null;
 
-    this.edgeGlow = new Graphics();
-    this.edgeGlow.blendMode = 'add';
     this.edgeMain = new Graphics();
     this.edgeMain.blendMode = 'add';
-    this.graphRoot.addChild(this.edgeGlow, this.edgeMain);
+    this.graphRoot.addChild(this.edgeMain);
 
     this.nodeGlowLayer = new Container();
     this.nodeCoreLayer = new Container();
@@ -556,7 +554,6 @@ class WebGLScene {
     if (this.focusStruct) this.focusStruct.clear();
     const visuals = sceneVisuals();
     if (!visuals.length) {
-      this.edgeGlow.clear();
       this.edgeMain.clear();
       this.usedNodes.clear();
       this.drawEdgePulses([], t);
@@ -585,8 +582,6 @@ class WebGLScene {
     // At full three-level fit the point cloud is tiny and dense. Halos are
     // skipped and cross-stars are faint/small until the user zooms in.
     const lowDetail = ui.level === 'sphere' && ui.sphereScope >= 3 && cam.scale < 1.15;
-
-    this.edgeGlow.clear();
     this.edgeMain.clear();
     const pulseInfos = [];
     const edgeLabels = [];
@@ -619,20 +614,16 @@ class WebGLScene {
       }
       alpha = isActive ? clamp(alpha, 0, 1) : clamp(alpha * style.edgeBrightness, 0, 0.66);
       const gold = edgeIsMastered(e.pa.node, e.pb.node);
-      const edgeRgb = gold ? edgeMasteredRgb(e.pa.node, e.pb.node) : edgeDefaultRgb(e.pa.node, e.pb.node);
-      const color = rgbHex(isActive ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb);
-      // 心跳时关系光丝跟着亮一点，让“整片星海亮一下”也扫到连线。
+      const baseColor = edgeRgb(e.pa.node, e.pb.node);
+      const color = rgbHex(isActive ? baseColor.map((c) => Math.min(255, c + 60)) : baseColor);
+      // 心跳时关系线跟着亮一点，让“整片星海亮一下”也扫到连线。
       const beat = 1 + (ui.idlePulse || 0) * 0.12;
-      const glowWidth = 5.2;
       const mainWidth = 0.95;
-      const glowAlpha = Math.min(1, (gold ? Math.min(0.3, alpha * 0.24) : isActive ? 0.26 : alpha * 0.16) * beat);
       const mainAlpha = Math.min(1, (gold ? Math.min(0.8, alpha * 1.08) : alpha) * beat);
       if (e.kind === 'top') {
         // 课程之间的关系线用虚线，和课程内部的层级实线区分开。
-        strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
         strokeDashed(this.edgeMain, pa.x, pa.y, pb.x, pb.y, mainWidth, color, mainAlpha);
       } else {
-        this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({ width: glowWidth, color, alpha: glowAlpha });
         this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({ width: mainWidth, color, alpha: mainAlpha });
       }
       if (isActive) {
@@ -710,7 +701,6 @@ class WebGLScene {
   drawGraphLocal(t, dt) {
     const graph = getFocus();
     if (!graph) {
-      this.edgeGlow.clear();
       this.edgeMain.clear();
       if (this.focusStruct) this.focusStruct.clear();
       this.usedNodes.clear();
@@ -742,7 +732,6 @@ class WebGLScene {
       }
     }
     this.drawLocalStructures(graph, age);
-    this.edgeGlow.clear();
     this.edgeMain.clear();
     const pulseInfos = [];
     const edgeLabels = [];
@@ -775,21 +764,13 @@ class WebGLScene {
       alpha = clamp((active ? alpha : alpha * style.edgeBrightness), 0, active ? 1 : 0.66) * appear;
       if (alpha <= 0.004) continue;
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
-      const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-      const color = rgbHex(active ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb);
-      const glowWidth = petalNode ? 6 : 5.2;
+      const baseColor = edgeRgb(e.pa.entity, e.pb.entity);
+      const color = rgbHex(active ? baseColor.map((c) => Math.min(255, c + 60)) : baseColor);
       const mainWidth = 0.95;
-      const glowAlpha = Math.min(1, gold ? Math.min(0.3, alpha * 0.24) : active ? 0.26 : alpha * 0.16);
       const mainAlpha = Math.min(1, gold ? Math.min(0.8, alpha * 1.08) : alpha);
       if (externalEdge) {
-        strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
         strokeDashed(this.edgeMain, pa.x, pa.y, pb.x, pb.y, mainWidth, color, mainAlpha);
       } else {
-        this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
-          width: glowWidth,
-          color,
-          alpha: glowAlpha
-        });
         this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
           width: mainWidth,
           color,
@@ -960,7 +941,7 @@ class WebGLScene {
       this.focusStruct = new Graphics();
       this.focusStruct.blendMode = 'add';
       this.focusStruct.eventMode = 'none';
-      const at = this.graphRoot.getChildIndex(this.edgeGlow);
+      const at = this.graphRoot.getChildIndex(this.edgeMain);
       this.graphRoot.addChildAt(this.focusStruct, at);
     }
     return this.focusStruct;
