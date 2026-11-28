@@ -4,6 +4,7 @@ import { noteToText } from '@starmap/core';
 import { el, esc } from '../lib/dom.js';
 import { getOutline, pathOf } from '../outline.js';
 import { enterLocal } from '../navigation.js';
+import { openDocNote } from './global-doc.js';
 import { index } from '../store.js';
 
 const RESULT_LIMIT = 80;
@@ -306,7 +307,8 @@ function choose(index) {
   if (!hit) return;
   closePop();
   el.searchInput.blur();
-  enterLocal(hit.entity.id, { openSidebar: true, from3D: true });
+  enterLocal(hit.entity.id, { from3D: true });
+  openDocNote(hit.entity.id);
 }
 
 function anotherModalOpen() {

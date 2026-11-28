@@ -9,11 +9,9 @@
 .dock[hidden],
 .menu[hidden],
 .modal-layer[hidden],
-.scrim[hidden],
 .fatal[hidden],
 #searchCount[hidden],
-#fileInput[hidden],
-#panelReveal[hidden] {
+#fileInput[hidden] {
   display: none;
 }
 
@@ -603,138 +601,8 @@
 }
 
 /* —— 可收起 / 可拖宽的侧栏 —— */
-#panel {
-  width: var(--panel-w, 430px);
-  max-width: 100vw;
-}
-#panel.full {
-  width: 100vw;
-  max-width: 100vw;
-  border-left: 0;
-  border-radius: 0;
-}
-#panel.full .panel-grip {
-  display: none;
-}
-.panel.collapsed {
-  transform: translateX(calc(100% + 24px));
-}
-.panel-grip {
-  position: absolute;
-  left: -4px;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  z-index: 4;
-  cursor: col-resize;
-  touch-action: none;
-}
-.panel-grip::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 50%;
-  width: 1px;
-  height: 54px;
-  transform: translateY(-50%);
-  background: linear-gradient(to bottom, transparent, rgba(190, 215, 255, .35), transparent);
-  opacity: 0;
-  transition: opacity .27s;
-}
-.panel-grip:hover::after,
-body.panel-resizing .panel-grip::after {
-  opacity: 1;
-}
-.panel-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-.panel-icon-btn {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: none;
-  color: #8ea1bf;
-  font-size: 15px;
-  line-height: 1;
-  transition: .27s;
-}
-.panel-icon-btn:hover {
-  background: rgba(255, 255, 255, .055);
-  color: #fff;
-  border-color: var(--line);
-}
-.panel-reveal {
-  position: fixed;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 41;
-  width: 28px;
-  height: 86px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 0;
-  border: 1px solid rgba(160, 195, 255, .17);
-  border-right: 0;
-  border-radius: 12px 0 0 12px;
-  background: linear-gradient(180deg, rgba(14, 22, 40, .92), rgba(6, 11, 22, .95));
-  color: #a9c2e4;
-  font-size: 16px;
-  line-height: 1;
-  box-shadow: -12px 0 34px rgba(0, 0, 0, .35), 0 0 22px rgba(120, 170, 255, .06);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  transition: color .27s, border-color .27s, background .27s;
-}
-.panel-reveal span {
-  writing-mode: vertical-rl;
-  font-size: 10px;
-  letter-spacing: .18em;
-}
-.panel-reveal:hover {
-  color: #fff;
-  border-color: rgba(190, 215, 255, .36);
-  background: linear-gradient(180deg, rgba(22, 34, 58, .96), rgba(9, 16, 30, .98));
-}
-body.panel-collapsed .scrim {
-  opacity: 0;
-  pointer-events: none;
-}
-body.panel-resizing {
-  user-select: none;
-  cursor: col-resize;
-}
-body.panel-resizing #stage {
-  pointer-events: none;
-}
-body.panel-resizing .panel,
-body.panel-resizing .scrim {
-  transition: none;
-}
-.note-text.note-hit {
-  animation: note-hit 2.1s ease-out;
-}
-@keyframes note-hit {
-  0% { background: rgba(170, 205, 255, .16); box-shadow: inset 0 0 0 1px rgba(190, 220, 255, .35); }
-  100% { background: transparent; box-shadow: inset 0 0 0 1px transparent; }
-}
 @media (max-width: 900px) {
   .brand-copy { display: none; }
-}
-@media (max-width: 660px) {
-  #panel { width: 100vw; }
-  .panel-grip { display: none; }
-  .panel-reveal { width: 25px; height: 70px; }
 }
 
 /* 删除确认与菜单危险项 */
@@ -1469,6 +1337,89 @@ body.doc-open .modal-layer { z-index: 90; }
   outline: none;
   border-color: rgba(190, 225, 255, .55);
 }
+.doc-pop-field textarea,
+.doc-pop-field select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid rgba(160, 200, 255, .24);
+  border-radius: 7px;
+  background: rgba(8, 14, 26, .92);
+  color: #eaf4ff;
+  font-size: 12.5px;
+  font-family: inherit;
+  resize: vertical;
+}
+.doc-pop-field textarea:focus,
+.doc-pop-field select:focus {
+  outline: none;
+  border-color: rgba(190, 225, 255, .55);
+}
+.doc-node-pop.is-wide { width: 360px; }
+.doc-pop-note {
+  margin: -4px 0 10px;
+  color: #7f97b6;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+/* 关联课程 / 跨层级关系列表：一行一条，名字 + 说明 + 删除。 */
+.doc-pop-rels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.doc-rel-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid rgba(150, 195, 255, .14);
+  border-radius: 7px;
+  background: rgba(10, 17, 30, .7);
+}
+.doc-rel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #cfe3ff;
+  font-size: 11.5px;
+}
+.doc-rel-tag { flex: none; color: #86a3c6; font-size: 10.5px; }
+.doc-rel-x {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #8fa8c8;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.doc-rel-x:hover { background: rgba(255, 120, 105, .16); color: #ffb1a6; }
+.doc-rel-empty { padding: 5px 2px; color: #6f86a5; font-size: 11px; }
+.doc-pop-addrel {
+  width: 100%;
+  padding: 5px 10px;
+  border: 1px dashed rgba(160, 200, 255, .24);
+  border-radius: 7px;
+  background: none;
+  color: #9db8da;
+  font-size: 11px;
+  transition: .2s;
+}
+.doc-pop-addrel:hover { border-color: rgba(190, 220, 255, .45); color: #e8f3ff; }
+.doc-pop-danger {
+  margin-right: auto;
+  border-color: rgba(255, 140, 120, .3);
+  color: #ffb1a6;
+}
+.doc-pop-danger:hover { background: rgba(255, 120, 105, .14); color: #ffd0c8; }
 .doc-pop-actions {
   display: flex;
   justify-content: flex-end;
@@ -1620,6 +1571,14 @@ body.doc-open .modal-layer { z-index: 90; }
   box-shadow: 0 0 0 1px rgba(160, 210, 255, .55) inset;
   border-radius: 6px;
 }
+/* 从星图/搜索跳进来时，目标条目闪一下，帮眼睛找到位置。 */
+.doc-row.is-new {
+  animation: doc-row-new 1.8s ease-out;
+}
+@keyframes doc-row-new {
+  0% { background: rgba(150, 205, 255, .22); box-shadow: 0 0 0 1px rgba(170, 215, 255, .6) inset; }
+  100% { background: transparent; box-shadow: 0 0 0 1px transparent inset; }
+}
 .doc-node-drop {
   display: none;
   margin: 7px 6px 3px;
@@ -1643,7 +1602,7 @@ body.doc-open .modal-layer { z-index: 90; }
 .doc-row {
   position: relative;
   display: grid;
-  grid-template-columns: 20px 18px minmax(0, 1fr) auto;
+  grid-template-columns: 20px 18px minmax(0, 1fr) auto auto;
   align-items: start;
   gap: 2px;
   padding: 1px 8px 1px 4px;
@@ -1760,6 +1719,24 @@ body.doc-open .modal-layer { z-index: 90; }
   background: #ffc85e;
   box-shadow: 0 0 8px rgba(255, 185, 60, .35);
 }
+/* 条目右侧的「跨层级关系」入口，鼠标移上去才明显。 */
+.doc-rel {
+  align-self: start;
+  width: 18px;
+  height: 22px;
+  margin: 3px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #5f7696;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: .55;
+  transition: color .2s, opacity .2s;
+}
+.doc-row:hover .doc-rel { opacity: .95; }
+.doc-rel:hover { color: #cfe6ff; }
 .doc-children {
   margin-left: 10px;
 }

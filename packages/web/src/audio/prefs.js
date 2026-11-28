@@ -31,7 +31,6 @@ export const SOUND_GROUPS = Object.freeze([
   {
     title: '界面',
     items: [
-      ['panel', '侧栏开合'],
       ['modal', '弹窗'],
       ['tab', '切换标签'],
       ['menu', '菜单'],
@@ -100,7 +99,7 @@ function clamp(v, a, b) {
 function channelsFromLegacy(raw) {
   const channels = defaultChannels();
   const legacy = {
-    ui: ['shape', 'navigate', 'select', 'motion', 'reset', 'zoom', 'panel', 'modal', 'tab', 'menu', 'search', 'nudge', 'add', 'delete', 'mastery', 'transfer', 'docFold', 'docMove', 'docEdit'],
+    ui: ['shape', 'navigate', 'select', 'motion', 'reset', 'zoom', 'modal', 'tab', 'menu', 'search', 'nudge', 'add', 'delete', 'mastery', 'transfer', 'docFold', 'docMove', 'docEdit'],
     edit: ['typing', 'save', 'undo'],
     intro: ['introWait', 'introBlast']
   };

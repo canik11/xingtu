@@ -6,7 +6,6 @@ import {
   appendRootBlock,
   countNote,
   findBlockOwner,
-  getOrCreateCategory,
   indentBlock,
   isBlockDescendant,
   mergeBlockBackward,
@@ -22,9 +21,9 @@ import {
 } from '@starmap/core';
 import { el, esc } from '../lib/dom.js';
 import { ui } from '../state.js';
-import { data, reindex, saveNow, scheduleSave } from '../store.js';
+import { data, index, reindex, saveNow, scheduleSave } from '../store.js';
 import { toast } from './feedback.js';
-import { getEntity, refreshOutline } from '../outline.js';
+import { getEntity, getOutline, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
 import { rebuildFocus } from '../focus.js';
 import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
@@ -33,6 +32,9 @@ import { hasRichText, placeCaretFromPoint, renderRichText } from '../math/rich-t
 import { refreshCategoryDatalist } from './datalist.js';
 import { askConfirm, isConfirmOpen } from './confirm.js';
 import * as sfx from '../audio/sfx.js';
+import { renderRelations, wireRelEditor } from './relation-editor.js';
+import { saveNodeData, deleteSelected } from '../actions.js';
+import { selectNode } from './dock.js';
 
 const NOTE_LIMIT = 2000;
 let isOpen = false;
@@ -74,6 +76,7 @@ function blockRow(block, nodeId, parentId, index, depth) {
       <div class="doc-text${hasRichText(block.text) ? ' is-rich' : ''}" contenteditable="true" spellcheck="false" role="textbox"
         aria-label="大纲条目"${hasRichText(block.text) ? ' data-rich="1"' : ''}>${hasRichText(block.text) ? renderRichText(block.text) : esc(block.text)}</div>
       ${masteryButton}
+      <button class="doc-rel" type="button" data-topic-rel="${esc(block.id)}" title="跨层级关系" aria-label="跨层级关系">⌁</button>
     </div>${children}`;
 }
 
@@ -318,7 +321,113 @@ function closeNodePop() {
   nodePop = null;
 }
 
-// 双击课程标题：弹一个小浮层，改名字和标签（一门课程一个标签，也可以新建标签）。
+let topicPop = null;
+
+function closeTopicPop() {
+  if (!topicPop) return;
+  topicPop.remove();
+  topicPop = null;
+}
+
+function courseLabel(entity) {
+  const course = getEntity(entity.courseId);
+  return course ? `${course.name} · ${entity.name}` : entity.name;
+}
+
+// 章节/知识点行上的「⌁」：编辑它与别的章节、知识点之间的跨层级关系。
+function openTopicPop(blockId) {
+  const entity = getEntity(`h:${blockId}`);
+  if (!entity || !el.docLayer) return;
+  const row = el.docBody.querySelector(`.doc-row[data-nid="${cssEscape(blockId)}"]`);
+  if (!row) return;
+  closeNodePop();
+  closeTopicPop();
+  const edges = topicEdgesFor(entity.id) || [];
+  const options = getOutline()
+    .all.filter((item) => item.level >= 2 && item.id !== entity.id)
+    .map((item) => `<option value="${esc(item.id)}">${esc(courseLabel(item))}</option>`)
+    .join('');
+  const pop = document.createElement('div');
+  pop.className = 'doc-node-pop is-wide';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', '跨层级关系');
+  pop.innerHTML = `
+    <div class="doc-pop-head">跨层级关系</div>
+    <p class="doc-pop-note">「${esc(entity.name)}」和其他章节、知识点之间的连线。</p>
+    <div class="doc-pop-rels">${
+      edges.length
+        ? edges
+            .map((edge) => {
+              const otherId = edge.a === entity.id ? edge.b : edge.a;
+              const other = getEntity(otherId);
+              return `<div class="doc-rel-row">
+                <span class="doc-rel-name">${esc(other ? courseLabel(other) : otherId)}</span>
+                <span class="doc-rel-tag">${esc(edge.label || '相关')}</span>
+                <button class="doc-rel-x" type="button" data-del-edge="${esc(edge.a)}|${esc(edge.b)}" title="删除这条关系">×</button>
+              </div>`;
+            })
+            .join('')
+        : '<div class="doc-rel-empty">还没有跨层级关系</div>'
+    }</div>
+    <label class="doc-pop-field">
+      <span>连到</span>
+      <select class="doc-rel-target">${options}</select>
+    </label>
+    <label class="doc-pop-field">
+      <span>说明</span>
+      <input class="doc-rel-label-input" type="text" maxlength="12" placeholder="例如：前置 / 相关 / 对比">
+    </label>
+    <div class="doc-pop-actions">
+      <button class="doc-pop-cancel" type="button" data-topic-cancel>关闭</button>
+      <button class="doc-pop-save" type="button" data-topic-add>建立关系</button>
+    </div>`;
+  el.docLayer.appendChild(pop);
+  topicPop = pop;
+  positionNodePop(pop, row);
+  pop.querySelector('[data-topic-cancel]').addEventListener('click', closeTopicPop);
+  pop.querySelector('[data-topic-add]').addEventListener('click', () => addTopicRel(entity.id, pop));
+  pop.addEventListener('click', (event) => {
+    const del = event.target.closest('[data-del-edge]');
+    if (!del) return;
+    const [a, b] = del.dataset.delEdge.split('|');
+    data.topicEdges = (data.topicEdges || []).filter((edge) => !(edge.a === a && edge.b === b));
+    afterTopicEdit(entity.id);
+    openTopicPop(blockId);
+  });
+  pop.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    addTopicRel(entity.id, pop);
+  });
+}
+
+function addTopicRel(entityId, pop) {
+  const target = pop.querySelector('.doc-rel-target')?.value;
+  const label = (pop.querySelector('.doc-rel-label-input')?.value || '').trim().slice(0, 12);
+  if (!target || target === entityId) return;
+  const key = topicKey(entityId, target);
+  if ((data.topicEdges || []).some((edge) => topicKey(edge.a, edge.b) === key)) {
+    toast('这两条已经连过了');
+    return;
+  }
+  data.topicEdges = data.topicEdges || [];
+  data.topicEdges.push({ a: entityId, b: target, label: label || '相关' });
+  afterTopicEdit(entityId);
+  const blockId = getEntity(entityId)?.blockId;
+  if (blockId) openTopicPop(blockId);
+  toast('已建立关系 · 按 Ctrl+S 保存');
+  setStatus('已建立关系');
+}
+
+function afterTopicEdit() {
+  refreshOutline();
+  if (ui.focusGraph && ui.focusId) rebuildFocus();
+  scheduleSave();
+  refreshGlobalDoc();
+  setStatus('关系已更新');
+}
+
+// 双击课程标题：弹一个小浮层，改名称、分类、简介、关联课程，也可以删除。
 function openNodePop(nodeId) {
   closeNodePop();
   const node = data.nodes.find((n) => n.id === nodeId);
@@ -326,7 +435,7 @@ function openNodePop(nodeId) {
   if (!node || !head || !el.docLayer) return;
   const currentTag = node.cat && node.cat !== 'misc' ? categoryName(node.cat) : '';
   const pop = document.createElement('div');
-  pop.className = 'doc-node-pop';
+  pop.className = 'doc-node-pop is-wide';
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', '编辑课程');
   pop.innerHTML = `
@@ -336,19 +445,40 @@ function openNodePop(nodeId) {
       <input class="doc-pop-name" type="text" maxlength="60" value="${esc(node.name)}" spellcheck="false">
     </label>
     <div class="doc-pop-field">
-      <span>标签</span>
+      <span>分类</span>
       <div class="doc-pop-tag-row">
-        <input class="doc-pop-tag" type="text" maxlength="16" list="catOptions" value="${esc(currentTag)}" placeholder="输入或选择标签，留空＝未分类">
-        <button class="doc-pop-tag-manage" type="button" data-pop-tags title="管理标签">管理</button>
+        <input class="doc-pop-tag" type="text" maxlength="16" list="catOptions" value="${esc(currentTag)}" placeholder="输入或选择分类，留空＝未分类">
+        <button class="doc-pop-tag-manage" type="button" data-pop-tags title="管理分类">管理</button>
       </div>
+    </div>
+    <label class="doc-pop-field">
+      <span>简介</span>
+      <textarea class="doc-pop-desc" rows="2" maxlength="200" placeholder="一句话说明这门课讲什么">${esc(node.desc || '')}</textarea>
+    </label>
+    <div class="doc-pop-field">
+      <span>关联课程</span>
+      <div class="doc-pop-rels"></div>
+      <button class="doc-pop-addrel" type="button" data-pop-addrel>＋ 关联课程</button>
     </div>
     <div class="doc-pop-tags" hidden></div>
     <div class="doc-pop-actions">
+      <button class="doc-pop-danger" type="button" data-pop-delete>删除课程</button>
       <button class="doc-pop-cancel" type="button" data-pop-cancel>取消</button>
       <button class="doc-pop-save" type="button" data-pop-save>保存</button>
     </div>`;
   el.docLayer.appendChild(pop);
   nodePop = pop;
+
+  const relations = {
+    relations: (index.neighborsOf(nodeId) || []).map((r) => ({ other: r.other.id, label: r.label }))
+  };
+  nodePopState = relations;
+  const relWrap = pop.querySelector('.doc-pop-rels');
+  const rerenderRels = () => {
+    renderRelations(relWrap, relations.relations, nodeId);
+    wireRelEditor(relWrap, relations, rerenderRels);
+  };
+  rerenderRels();
 
   positionNodePop(pop, head);
 
@@ -357,10 +487,29 @@ function openNodePop(nodeId) {
   nameInput.select();
   pop.querySelector('[data-pop-save]').addEventListener('click', () => saveNodePop(nodeId));
   pop.querySelector('[data-pop-cancel]').addEventListener('click', closeNodePop);
+  pop.querySelector('[data-pop-addrel]').addEventListener('click', () => {
+    relations.relations.push({ other: '', label: '' });
+    rerenderRels();
+    positionNodePop(pop, head);
+  });
+  pop.querySelector('[data-pop-delete]').addEventListener('click', () => {
+    askConfirm({
+      title: '删除课程',
+      message: `确定删除「${node.name}」及其下全部章节与知识点吗？删除后无法撤销。`,
+      confirmText: '删除',
+      onConfirm: () => {
+        closeNodePop();
+        selectNode(nodeId);
+        deleteSelected();
+        setTimeout(() => refreshGlobalDoc(), 900);
+      }
+    });
+  });
   pop.querySelector('[data-pop-tags]').addEventListener('click', () => toggleTagManager(nodeId, head));
   pop.addEventListener('click', (event) => onTagManagerClick(event, nodeId, head));
   pop.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
+    if (event.target.closest('textarea')) return;
     if (event.target.closest('.doc-tag-new')) {
       event.preventDefault();
       addTagFromInput(nodeId, head);
@@ -372,33 +521,37 @@ function openNodePop(nodeId) {
   });
 }
 
+let nodePopState = null;
+
 function saveNodePop(nodeId) {
   if (!nodePop) return;
-  const node = data.nodes.find((n) => n.id === nodeId);
   const nameInput = nodePop.querySelector('.doc-pop-name');
   const tagInput = nodePop.querySelector('.doc-pop-tag');
-  if (!node || !nameInput) return;
+  const descInput = nodePop.querySelector('.doc-pop-desc');
+  if (!nameInput) return;
   const name = nameInput.value.trim();
   if (!name) {
     toast('课程名不能为空');
     nameInput.focus();
     return;
   }
-  if (nameTaken(data.nodes, name, node.id)) {
+  if (nameTaken(data.nodes, name, nodeId)) {
     toast('已存在同名课程');
     nameInput.focus();
     return;
   }
-  const tagName = (tagInput?.value || '').trim();
-  const categories = data.categories || (data.categories = []);
-  node.cat = getOrCreateCategory(categories, tagName || '未分类', [node.x, node.y]).id;
-  node.name = name;
-  refreshCategoryDatalist();
+  const relations = (nodePopState && nodePopState.relations) || [];
+  const ok = saveNodeData(nodeId, {
+    name,
+    cat: (tagInput?.value || '').trim(),
+    desc: descInput ? descInput.value : '',
+    relations
+  });
+  if (!ok) return;
   closeNodePop();
   refreshAfterStructure();
   render();
-  toast('课程信息已更新 · 按 Ctrl+S 保存');
-  setStatus('课程信息已更新');
+  revealNode(nodeId);
 }
 
 function positionNodePop(pop, head) {
@@ -1173,6 +1326,12 @@ function onDocClick(event) {
     setStatus(next ? `已标记掌握「${entity.name}」` : `已取消掌握「${entity.name}」`);
     return;
   }
+  const topicRel = event.target.closest('[data-topic-rel]');
+  if (topicRel) {
+    event.preventDefault();
+    openTopicPop(topicRel.dataset.topicRel);
+    return;
+  }
   const nodeFold = event.target.closest('[data-fold-node]');
   if (nodeFold) {
     toggleNodeFold(nodeFold.dataset.foldNode);
@@ -1210,12 +1369,20 @@ function onDocDoubleClick(event) {
   event.preventDefault();
   event.stopPropagation();
   closeGlobalDoc();
-  enterLocal(entity.id, { from3D: false, openSidebar: true });
+  enterLocal(entity.id, { from3D: false });
 }
 
 function onKeydownCapture(event) {
   if (!isOpen) return;
   // 编辑小浮层开着时，Esc 只关浮层，不关闭整份长卷。
+  if (topicPop) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeTopicPop();
+    }
+    return;
+  }
   if (nodePop) {
     // 确认框开着时，Esc 交给确认框自己处理。
     if (isConfirmOpen()) return;
@@ -1257,6 +1424,47 @@ export function revealNode(nodeId) {
   setTimeout(() => section.classList.remove('is-new'), 1800);
 }
 
+// 单击选中节点后：打开长卷并定位到它的位置（课程滚到课程头，章节/知识点滚到那一行）。
+export function openDocNote(entityId) {
+  const entity = getEntity(entityId);
+  if (!entity) return;
+  if (!isOpen) openGlobalDoc();
+  closeNodePop();
+  closeTopicPop();
+  if (!entity.blockId) {
+    setNodeCollapsed(entity.id, false);
+    revealNode(entity.id);
+    return;
+  }
+  setNodeCollapsed(entity.courseId, false);
+  expandPathTo(entity);
+  render();
+  const row = el.docBody.querySelector(`.doc-row[data-nid="${cssEscape(entity.blockId)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center' });
+  row.classList.add('is-new');
+  setTimeout(() => row.classList.remove('is-new'), 1800);
+  setStatus(`已定位到「${entity.name}」`);
+}
+
+// 展开路径上所有折叠的祖先条目，否则目标行不会出现在 DOM 里。
+function expandPathTo(entity) {
+  const course = data.nodes.find((n) => n.id === entity.courseId);
+  if (!course) return;
+  const walk = (list) => {
+    for (const block of list || []) {
+      if (block.id === entity.blockId) return true;
+      if (block.children && walk(block.children)) {
+        block.collapsed = false;
+        setBlockCollapsed(block.id, false);
+        return true;
+      }
+    }
+    return false;
+  };
+  walk(course.note || []);
+}
+
 export function openGlobalDoc() {
   if (isOpen) return;
   isOpen = true;
@@ -1274,6 +1482,7 @@ export function closeGlobalDoc() {
   if (!isOpen) return;
   isOpen = false;
   closeNodePop();
+  closeTopicPop();
   endDrag();
   el.docLayer.classList.remove('open');
   el.docLayer.hidden = true;

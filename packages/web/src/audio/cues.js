@@ -146,10 +146,6 @@ function bindDelegates() {
         sfx.menu('default');
         return;
       }
-      if (node.closest('#panelBody [data-act="tab"]')) {
-        sfx.tab();
-        return;
-      }
       if (node.closest('#searchResults')) sfx.searchPick();
     },
     true

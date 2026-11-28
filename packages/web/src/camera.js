@@ -98,12 +98,10 @@ export function zoomCenter(factor) {
 }
 
 /**
- * 面板实际占用的可视宽度（收起时为 0；避免窄屏把内容压没）。
+ * 侧栏已移除，保留这个函数只为兼容旧的取景调用：内容始终占满整屏。
  */
 export function panelReserve() {
-  if (!ui.panelOpen || ui.panelCollapsed) return 0;
-  const w = Number.isFinite(ui.panelWidth) ? ui.panelWidth : 430;
-  return Math.min(w, view.w * 0.62);
+  return 0;
 }
 
 /**

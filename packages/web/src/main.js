@@ -12,10 +12,9 @@ import { initAmbient, bindAmbient, ambientStats } from './scene/ambient.js';
 import { initWebGLScene } from './scene/gl-scene.js';
 import { startLoop } from './loop.js';
 import { bindInteraction } from './interaction.js';
-import { bindActions, updateStats, refreshCategoryDatalist, closeAddModal, deleteSelected, saveEdit } from './actions.js';
-import { isEditing, hasEditChanges, onEditStateChange } from './ui/edit-form.js';
-import { bindPanel, updateDock, bindPanelChrome, openPanel, closePanel, selectNode } from './ui/panel.js';
-import { bindNavigation, syncNav, setPanelApi, enterSphere, applyShapeForUser, enterLocal, back } from './navigation.js';
+import { bindActions, updateStats, refreshCategoryDatalist, closeAddModal, deleteSelected } from './actions.js';
+import { selectNode, updateDock } from './ui/dock.js';
+import { bindNavigation, syncNav, enterSphere, applyShapeForUser, enterLocal, back } from './navigation.js';
 import { sceneVisuals, spherePuffState } from './hierarchy.js';
 import { projectFocusNode, buildFocus, fitFocus, focusOrbitScreen, focusLabelState, PETAL_RING_R, PETAL_TILT, PETAL_SPIN } from './focus.js';
 import { startIntroTransition } from './scene/transition.js';
@@ -27,7 +26,7 @@ import { bindAddModal } from './ui/add-modal.js';
 import { bindConfirm, askConfirm } from './ui/confirm.js';
 import { bindAppearance, refreshAppearance } from './ui/appearance.js';
 import { bindShapeBar } from './ui/shape-bar.js';
-import { bindGlobalDoc, refreshGlobalDoc } from './ui/global-doc.js';
+import { bindGlobalDoc, openDocNote, refreshGlobalDoc } from './ui/global-doc.js';
 import { applyFoldPrefs } from './ui/fold-prefs.js';
 import { showFatal, toast } from './ui/feedback.js';
 import { canFetchKbPath, fetchKnowledge, getKbPath, isDefaultKbPath } from './kb-path.js';
@@ -153,15 +152,11 @@ async function boot() {
     n.born = performance.now() + i * 28;
   });
 
-  setPanelApi({ openPanel, closePanel, selectNode });
   bindInteraction();
   if (glScene) glScene.bind(el.stage);
   else bindAmbient();
-  bindPanel();
-  bindPanelChrome();
   bindAddModal(closeAddModal);
-  bindConfirm();
-  bindAppearance();
+  bindConfirm();  bindAppearance();
   bindGlobalDoc();
   bindActions();
   bindNavigation();
@@ -188,7 +183,6 @@ async function boot() {
     // 撤销只回退知识内容，外观和折叠仍以本机 UI 偏好为准。
     applyAppearancePrefs();
     applyFoldPrefs(data);
-    closePanel(true);
     ui.selection = null;
     reindex();
     refreshOutline();
@@ -388,7 +382,7 @@ async function boot() {
       },
       select(id) {
         selectNode(id);
-        openPanel(id);
+        openDocNote(id);
         return ui.selection;
       },
       deleteSelected() {
@@ -467,8 +461,7 @@ function armIntroAudioUnlock() {
  */
 function bindSaveCue() {
   const paint = () => {
-    const editingDirty = isEditing() && hasEditChanges();
-    const dirty = isDirty() || editingDirty;
+    const dirty = isDirty();
     document.body.classList.toggle('has-unsaved', dirty);
     // 桌面版（WebView2 壳）关闭窗口时要知道有没有没保存的东西。
     const webview = window.chrome && window.chrome.webview;
@@ -481,11 +474,6 @@ function bindSaveCue() {
     }
   };
   onSaveStateChange(paint);
-  onEditStateChange(paint);
-  if (el.panelBody) {
-    el.panelBody.addEventListener('input', paint);
-    el.panelBody.addEventListener('click', paint);
-  }
   if (el.saveOrb) {
     el.saveOrb.addEventListener('click', () => {
       saveWithCue();
@@ -496,10 +484,6 @@ function bindSaveCue() {
     (event) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
       event.preventDefault();
-      if (isEditing()) {
-        saveEdit();
-        return;
-      }
       saveWithCue();
     },
     true
@@ -508,7 +492,7 @@ function bindSaveCue() {
   // 桌面版关闭窗口：壳用 postMessage 触发这里，改用应用内确认框，
   // 「保存并退出」「放弃修改」都会退出；点右上角 × 或按 Esc 只是收起弹窗，不退出。
   window.__starmapAskClose = () => {
-    const dirty = isDirty() || (isEditing() && hasEditChanges());
+    const dirty = isDirty();
     if (!dirty) {
       postCloseConfirmed();
       return;

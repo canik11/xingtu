@@ -1,5 +1,4 @@
 // 层级导航：星海（3D 球）→ 课程/章节（局部标题图）→ 再下钻或进笔记。
-// 面板 API 由 main.js 注入，避免与 ui/panel.js 形成循环依赖。
 import { esc, el } from './lib/dom.js';
 import { ui, view } from './state.js';
 import { index } from './store.js';
@@ -13,17 +12,7 @@ import { idleLabel, isIdleMode, isStill, loadMotionPrefs, setIdleModes, setIdleS
 import { stripMathDelimiters } from './math/label-math.js';
 import { updateStats } from './stats.js';
 import * as sfx from './audio/sfx.js';
-
-let panelApi = {
-  openPanel: () => {},
-  closePanel: () => {},
-  selectNode: () => {}
-};
-
-/** 由 main.js 注入面板 API，避免循环 import。 */
-export function setPanelApi(api) {
-  panelApi = { ...panelApi, ...api };
-}
+import { openDocNote } from './ui/global-doc.js';
 
 export function getLevel() {
   return ui.level;
@@ -187,11 +176,6 @@ export function syncNav() {
   updateStats();
 }
 
-function closeSidebar() {
-  panelApi.closePanel(true);
-  ui.panelOpen = false;
-}
-
 /** 局部图之间切换时，复用旧节点的屏幕位置，让同名节点从原处飞入新位置。 */
 function captureLocalBridge() {
   const from = captureFocusScreenMap();
@@ -203,7 +187,6 @@ function captureLocalBridge() {
 export function enterSphere(animate = true) {
   const origin = sceneOrigin();
   const screenFrom = captureFocusScreenMap();
-  closeSidebar();
   ui.level = 'sphere';
   ui.focusId = null;
   ui.hostId = null;
@@ -218,7 +201,6 @@ export function enterSphere(animate = true) {
     startTransition({ kind: 'sphere', origin, screenFrom, dur: 1350 });
     sfx.sphere();
   }
-  panelApi.selectNode(null);
   applySphereCamera(animate);
   syncNav();
 }
@@ -226,7 +208,7 @@ export function enterSphere(animate = true) {
 /**
  * 进入局部标题图（课程或章节）。
  * @param {string} id 课程 id / `h:<blockId>`
- * @param {{animate?:boolean, from3D?:boolean, openSidebar?:boolean, origin?:{x:number,y:number}}} [opts]
+ * @param {{animate?:boolean, from3D?:boolean, origin?:{x:number,y:number}}} [opts]
  */
 export function enterLocal(id, opts = {}) {
   refreshOutline();
@@ -240,7 +222,6 @@ export function enterLocal(id, opts = {}) {
       ? captureLocalBridge()
       : null;
   const origin = opts.origin || sceneOrigin();
-  closeSidebar();
   ui.level = 'local';
   ui.focusId = id;
   ui.hostId = entity.courseId;
@@ -256,9 +237,7 @@ export function enterLocal(id, opts = {}) {
   ui.transition = opts.animate === false ? null : bridge;
   buildFocus(id);
   fitFocus(opts.animate !== false);
-  panelApi.selectNode(id);
   syncNav();
-  if (opts.openSidebar) panelApi.openPanel(id);
   return true;
 }
 
@@ -281,12 +260,12 @@ export function selectHeading(id) {
   return entity;
 }
 
-/** 选中并打开一个标题的侧栏。 */
+/** 选中一个标题，并跳到星河长卷里它的位置。 */
 export function openHeading(id) {
   const entity = getEntity(id);
   if (!entity) return null;
   ui.selection = entity.id;
-  panelApi.openPanel(entity.id);
+  openDocNote(entity.id);
   return entity;
 }
 
@@ -326,12 +305,6 @@ export function refreshScene(animate = true) {
   }
   const graph = getFocus();
   if (graph) fitFocusView(graph.nodes, animate);
-}
-
-/** 打开/收起/拖拽面板后，需要重新安排场景。 */
-export function onPanelGeometryChanged() {
-  refreshScene(true);
-  syncNav();
 }
 
 /** 外观设置里切换星海形状：节点 morph、相机重新取景、导航文案同步。 */

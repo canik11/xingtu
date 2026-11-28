@@ -5,7 +5,8 @@ import { cam, ui, view } from './state.js';
 import { openAddNode, closeAddModal, isMenuOpen, closeMenu, deleteSelected } from './actions.js';
 import { undo, redo } from './store.js';
 import { toast } from './ui/feedback.js';
-import { openPanel, closePanel, selectNode, isPanelOpen } from './ui/panel.js';
+import { selectNode } from './ui/dock.js';
+import { openDocNote } from './ui/global-doc.js';
 import { isAddOpen } from './ui/add-modal.js';
 import { nodeAt3D, rotateScene, rotateFocus, moveSphereNode } from './hierarchy.js';
 import { enterLocal, back } from './navigation.js';
@@ -40,7 +41,7 @@ function hover3D(x, y) {
   return hit;
 }
 
-/** 局部图节点：双击课程打开笔记，章节继续下钻，知识点打开侧栏。 */
+/** 局部图节点：双击进入它的局部关系图。 */
 function openFocusNode(node) {
   const entity = node && node.entity;
   if (!entity) return;
@@ -53,14 +54,11 @@ function openFocusNode(node) {
     return;
   }
   if (entity.level === 1) {
-    openPanel(entity.id);
-  } else if (entity.level === 2) {
-    enterLocal(entity.id, { from3D: false, openSidebar: true, origin });
-  } else if (entity.id !== ui.focusId) {
-    // 三级知识点：进入以它为中心的下级关系图；没有下级条目时就只剩它自己。
-    enterLocal(entity.id, { from3D: false, openSidebar: true, origin });
+    // 课程没有下级图，双击直接跳到长卷里它自己的笔记。
+    openDocNote(entity.id);
   } else {
-    openPanel(entity.id);
+    // 章节/知识点：进入以它为中心的局部图。
+    enterLocal(entity.id, { from3D: false, origin });
   }
 }
 
@@ -287,7 +285,6 @@ export function bindInteraction() {
       selectNode(null);
       sfx.deselect();
     }
-    if (isPanelOpen()) closePanel();
   }
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
@@ -305,7 +302,6 @@ export function bindInteraction() {
       if (!hit) return;
       enterLocal(hit.id, {
         from3D: true,
-        openSidebar: hit.kind === 'chapter',
         origin: { x: e.clientX, y: e.clientY }
       });
       return;
@@ -351,7 +347,7 @@ export function bindInteraction() {
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
     };
     const mod = e.ctrlKey || e.metaKey;
-    // 长卷/面板的大纲行是 contenteditable，但它们的编辑是「整块重绘 + 快照撤销」，
+    // 长卷的大纲行是 contenteditable，但它们的编辑是「整块重绘 + 快照撤销」，
     // 浏览器原生撤销在重绘后就失效了，所以这里必须把撤销交还给应用自己的 undo 栈。
     const outlineField = !!(e.target && e.target.closest && e.target.closest('.doc-text'));
     if (mod && !e.altKey && (!textField(e.target) || outlineField)) {
@@ -376,6 +372,12 @@ export function bindInteraction() {
       deleteSelected();
       return;
     }
+    // 回车：把当前选中的节点带进星河长卷并定位（等同底部「查看笔记」）。
+    if (e.key === 'Enter' && !mod && !e.altKey && !textField(e.target) && ui.selection) {
+      e.preventDefault();
+      openDocNote(ui.selection);
+      return;
+    }
     if (e.key === 'Escape') {
       if (isAddOpen()) {
         closeAddModal();
@@ -383,10 +385,6 @@ export function bindInteraction() {
       }
       if (isMenuOpen()) {
         closeMenu();
-        return;
-      }
-      if (isPanelOpen()) {
-        closePanel();
         return;
       }
       if (ui.level === 'local') {
@@ -399,5 +397,3 @@ export function bindInteraction() {
     }
     });
 }
-
-export { openPanel };

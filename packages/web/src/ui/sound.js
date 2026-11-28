@@ -19,9 +19,7 @@ const DEMO = {
   motion: () => sfx.motion('rotate', true),
   reset: () => sfx.reset(),
   zoom: () => sfx.zoom(),
-  panel: () => sfx.panelOpen(),
-  modal: () => sfx.modal(true),
-  tab: () => sfx.tab(),
+  modal: () => sfx.modal(true),  tab: () => sfx.tab(),
   menu: () => sfx.menu('kb'),
   search: () => sfx.searchPick(),
   nudge: () => sfx.nudge(true),
@@ -136,7 +134,7 @@ function demoAll() {
     demo('nudge');
     return;
   }
-  const order = ['shape', 'navigate', 'select', 'panel', 'tab', 'typing', 'save', 'mastery', 'docFold'];
+  const order = ['shape', 'navigate', 'select', 'tab', 'typing', 'save', 'mastery', 'docFold'];
   order.forEach((key, index) => window.setTimeout(() => demo(key), index * 320));
 }
 

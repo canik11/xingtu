@@ -27,21 +27,12 @@ import { bindKbDialog, openKbDialog, syncKbUi } from './ui/kb-dialog.js';
 import { createKbFile, getKbFileName, kbFileSupported, pickKbFile, unbindKbFile } from './kb-file.js';
 import { createHostKb, hostKbSupported, pickHostKb } from './kb-host.js';
 import { bindRewardDialog, openRewardDialog } from './ui/reward-dialog.js';
-import { isGlobalDocOpen, openGlobalDoc, refreshGlobalDoc, revealNode } from './ui/global-doc.js';
+import { isGlobalDocOpen, openDocNote, openGlobalDoc, refreshGlobalDoc, revealNode } from './ui/global-doc.js';
 import { openSoundDialog } from './ui/sound.js';
 import * as sfx from './audio/sfx.js';
 import { fitFocus, rebuildFocus, projectFocusNode } from './focus.js';
 import { getEntity, refreshOutline } from './outline.js';
-import {
-  openPanel,
-  closePanel,
-  selectNode,
-  renderPanelView,
-  updateDock,
-  isPanelOpen as isPanelOpenImpl,
-  panelNode
-} from './ui/panel.js';
-import { editState } from './ui/edit-form.js';
+import { selectNode, updateDock } from './ui/dock.js';
 import { renderRelations, wireRelEditor } from './ui/relation-editor.js';
 import { refreshCategoryDatalist } from './ui/datalist.js';
 import { openAdd, closeModal, isAddOpen } from './ui/add-modal.js';
@@ -65,20 +56,20 @@ function reindexAll() {
 
 /* ------------------------- 编辑 / 删除 ------------------------- */
 
-/** 保存编辑表单。 */
-export function saveEdit() {
-  const n = panelNode();
-  if (!n) return;
-  const name = el.panelBody.querySelector('#editName').value.trim().replace(/\s+/g, ' ');
-  const catName = el.panelBody.querySelector('#editCat').value.trim();
-  const desc = el.panelBody.querySelector('#editDesc').value.trim().slice(0, 200);
+/** 保存一门课程的资料与关联（长卷「编辑课程」浮层调用）。 */
+export function saveNodeData(nodeId, patch = {}) {
+  const n = index.getNode(nodeId);
+  if (!n) return false;
+  const name = String(patch.name == null ? n.name : patch.name).trim().replace(/\s+/g, ' ');
+  const catName = String(patch.cat == null ? '' : patch.cat).trim();
+  const desc = String(patch.desc == null ? '' : patch.desc).trim().slice(0, 200);
   if (!name) {
     toast('名称不能为空');
-    return;
+    return false;
   }
   if (nameTaken(data.nodes, name, n.id)) {
     toast('已存在同名课程');
-    return;
+    return false;
   }
 
   const cat = getOrCreateCategory(data.categories, catName, [n.x, n.y]);
@@ -86,15 +77,15 @@ export function saveEdit() {
   n.desc = desc;
   n.cat = cat.id;
 
-  const validIds = new Set(data.nodes.map((x) => x.id));
-  const relations = sanitizeRelations(editState.relations, n.id, validIds);
-  data.edges = replaceNodeEdges(data.edges, n.id, relations);
+  if (Array.isArray(patch.relations)) {
+    const validIds = new Set(data.nodes.map((x) => x.id));
+    data.edges = replaceNodeEdges(data.edges, n.id, sanitizeRelations(patch.relations, n.id, validIds));
+  }
 
   reindexAll();
   refreshOutline();
   if (ui.level === 'local') rebuildFocus();
   heat(0.7);
-  renderPanelView(n);
   updateStats();
   updateDock();
   refreshCategoryDatalist();
@@ -104,6 +95,7 @@ export function saveEdit() {
   } else {
     toast('还没有知识库文件：在「⋯ → 知识库路径」里新建或选一个 JSON 文件');
   }
+  return true;
 }
 
 /** 节点当前在屏幕上的位置：删除时黑洞就开在这里。 */
@@ -226,7 +218,6 @@ export function deleteSelected() {
         );
         ui.selection = null;
         ui.innerSelection = null;
-        closePanel(true);
         reindexAll();
         refreshOutline();
         if (wasLocal) enterSphere(false);
@@ -293,7 +284,6 @@ function nearestCategoryName(pos) {
  * @param {{ fromDoc?: boolean }} [options] fromDoc：从星河长卷里新建课程，弹窗改成课程文案
  */
 export function openAddNode(pos, options = {}) {
-  if (isPanelOpenImpl()) closePanel(true);
   const fromDoc = !!options.fromDoc;
   addState.fromDoc = fromDoc;
   addState.pendingPos = pos || null;
@@ -398,7 +388,8 @@ export function saveNewNode() {
     toast(`已新建课程「${node.name}」，接着在下面写章节吧`);
     return;
   }
-  enterLocal(nodeId, { from3D: ui.level === 'sphere', openSidebar: true });
+  enterLocal(nodeId, { from3D: ui.level === 'sphere' });
+  openDocNote(nodeId);
   sfx.lockLight();
   toast(`已点亮「${node.name}」，开始记录笔记吧`);
 }
@@ -446,7 +437,6 @@ export async function exportData() {
 
 /** 用一份已规范化的数据替换当前知识库，并刷新依赖它的界面。 */
 function applyLoadedData(norm) {
-  if (isPanelOpen()) closePanel(true);
   ui.selection = null;
   replaceData(norm);
   // 导入的是知识内容：外观与折叠继续沿用本机 UI 偏好。
@@ -758,7 +748,7 @@ export function bindActions() {
   bindSearch();
   el.btnAdd.addEventListener('click', () => openAddNode(null));
   el.dockOpen.addEventListener('click', () => {
-    if (ui.selection) openPanel(ui.selection);
+    if (ui.selection) openDocNote(ui.selection);
   });
   el.dockClose.addEventListener('click', () => selectNode(null));
 
@@ -801,7 +791,6 @@ export function bindActions() {
   });
   if (el.docOpenBtn) {
     el.docOpenBtn.addEventListener('click', () => {
-      closePanel(true);
       openGlobalDoc();
     });
   }
@@ -832,7 +821,7 @@ export function bindActions() {
 
 /** 全局动作分发（供其它模块调用，避免循环 import）。 */
 const ACTIONS = {
-  saveEdit,
+  saveNodeData,
   deleteSelected
 };
 
@@ -858,14 +847,4 @@ export function closeMenu() {
 /** 弹窗是否打开（转发给 add-modal，避免 interaction 直接依赖 UI 模块）。 */
 export function isAddOpenAction() {
   return el.modalLayer.classList.contains('open');
-}
-
-/** 面板是否打开（包装 ui/panel 的实现）。 */
-export function isPanelOpen() {
-  return isPanelOpenImpl();
-}
-
-/** 关闭面板（供 interaction 使用）。 */
-export function closePanelAction() {
-  closePanel();
 }

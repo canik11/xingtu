@@ -48,12 +48,6 @@ export function cacheDom() {
   el.dockMeta = $id('dockMeta');
   el.dockOpen = $id('dockOpen');
   el.dockClose = $id('dockClose');
-  el.scrim = $id('scrim');
-  el.panel = $id('panel');
-  el.panelBody = $id('panelBody');
-  el.panelFoot = $id('panelFoot');
-  el.panelGrip = $id('panelGrip');
-  el.panelReveal = $id('panelReveal');
   el.modalLayer = $id('modalLayer');
   el.addForm = $id('addForm');
   el.addTitle = $id('addTitle');
@@ -157,8 +151,6 @@ export function cacheDom() {
   el.docSaveOrb = $id('docSaveOrb');
   el.toast = $id('toast');
   el.fatal = $id('fatal');
-  el.scrim.classList.remove('show');
-  el.scrim.hidden = true;
   el.modalLayer.classList.remove('open');
   el.modalLayer.hidden = true;
 }

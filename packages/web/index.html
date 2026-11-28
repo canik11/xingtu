@@ -118,18 +118,9 @@
         <div class="dock-name" id="dockName"></div>
         <div class="dock-meta" id="dockMeta"></div>
       </div>
-      <button class="btn small" id="dockOpen" type="button">查看笔记</button>
+      <button class="btn small" id="dockOpen" type="button">打开长卷</button>
       <button class="dock-x" id="dockClose" type="button" aria-label="取消选中">×</button>
     </div>
-
-    <div class="scrim" id="scrim"></div>
-
-    <aside class="panel" id="panel" aria-hidden="true" aria-label="课程详情">
-      <div class="panel-grip" id="panelGrip" title="拖动调整侧栏宽度" aria-hidden="true"></div>
-      <div class="panel-body" id="panelBody"></div>
-      <div class="panel-foot" id="panelFoot"></div>
-    </aside>
-    <button class="panel-reveal" id="panelReveal" type="button" hidden aria-label="展开详情侧栏">‹<span>笔记</span></button>
 
     <div class="modal-layer" id="modalLayer">
       <form class="modal" id="addForm" autocomplete="off">
@@ -159,7 +150,7 @@
           <label for="addDesc">一句话简介 <span>可稍后补充</span></label>
           <textarea id="addDesc" maxlength="200" placeholder="用一句话说明这门课程，例如：研究向量空间与线性映射的代数结构。"></textarea>
         </div>
-        <div class="field-note" id="addNote" style="margin: -6px 0 16px">创建后会直接打开笔记页，可以在那里用大纲详细记录。</div>
+        <div class="field-note" id="addNote" style="margin: -6px 0 16px">创建后会直接打开星河长卷，可以在那里用大纲详细记录。</div>
         <div class="field">
           <label>关联课程 <span>可选</span></label>
           <div class="rel-editor" id="addRels"></div>
@@ -181,7 +172,7 @@
               <button class="save-orb doc-save-orb" id="docSaveOrb" type="button" aria-label="保存修改" title="有未保存的修改，点击保存，或按 Ctrl+S"><span class="save-orb-core"></span><span class="save-orb-ring"></span></button>
               星河长卷
             </h2>
-            <p>所有课程与章节放在同一份长卷里。拖动左侧圆点：放到条目之间移动，放到条目中间合并为子级，放到课程标题上归入该课程。</p>
+            <p>所有课程与章节放在同一份长卷里。在星图里单击选中节点后，点底部的「打开长卷」或按回车，就会跳到这里对应的位置。拖动左侧圆点：放到条目之间移动，放到条目中间合并为子级，放到课程标题上归入该课程。</p>
           </div>
           <div class="doc-head-actions">
             <input class="doc-search" id="docSearch" type="search" placeholder="搜索条目…" aria-label="在长卷里搜索条目" title="回车跳到下一条，Shift+回车跳到上一条">
