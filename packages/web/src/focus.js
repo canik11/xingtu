@@ -347,6 +347,16 @@ export function focusLabelState(graph, scale) {
     // 选中知识点时，把上属的章节与课程也一起点亮：沿着层级往上走，
     // 让「这个点属于哪一章、哪门课」直接看得出来。
     for (const ancestor of pathOf(sel.id)) hot.add(ancestor.id);
+    // 同一门课内的其它节点保持原色，只压暗课程之外的星海。
+    const selEntity = sel.entity || sel;
+    const ownCourse = selEntity.courseId ? getEntity(selEntity.courseId) : null;
+    if (ownCourse) {
+      hot.add(ownCourse.id);
+      for (const chapter of chaptersOf(ownCourse.id)) {
+        hot.add(chapter.id);
+        for (const point of pointsOf(chapter.id)) hot.add(point.id);
+      }
+    }
     const kids = new Map();
     for (const e of graph.edges) {
       if (e.kind !== 'hierarchy') continue;

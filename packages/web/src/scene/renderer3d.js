@@ -12,7 +12,8 @@ import {
 } from '../hierarchy.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
-import { pathOf } from '../outline.js';
+import { pathOf, getEntity, getOutline, chaptersOf, pointsOf } from '../outline.js';
+import { data } from '../store.js';
 
 const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
@@ -50,12 +51,48 @@ function outerDim(v) {
   if (ui.level !== 'sphere') return 1;
   let d = 1;
   if (ui.selection && v.id !== ui.selection) {
-    // 上属的章节 / 课程跟着选中项一起亮，其余压暗。
-    d *= selectionChain().has(v.id) ? 1 : 0.3;
+    // 上属链、整门课程、关系线另一端保持原色，其余压暗。
+    const focus = sphereFocus();
+    d *= focus && focus.bright.has(v.id) ? 1 : 0.55;
   }
   const hits = ui.searchHits || [];
   if (ui.searchTerm && hits.length && !hits.includes(v.id)) d *= 0.18;
   return d;
+}
+
+/** 球面层选中项的聚焦集合：bright（保持原色）/ course（用于判定课程关系线）。 */
+let sphereFocusCache = { key: '', bright: null, course: null };
+function sphereFocus() {
+  if (!ui.selection) return null;
+  if (sphereFocusCache.key === ui.selection) return sphereFocusCache;
+  const bright = new Set();
+  const course = new Set();
+  const chain = selectionChain();
+  if (chain) for (const id of chain) bright.add(id);
+  const entity = getEntity(ui.selection);
+  if (entity) {
+    const own = getEntity(entity.courseId);
+    if (own) {
+      course.add(own.id);
+      bright.add(own.id);
+      for (const chapter of chaptersOf(own.id)) {
+        course.add(chapter.id);
+        bright.add(chapter.id);
+        for (const point of pointsOf(chapter.id)) {
+          course.add(point.id);
+          bright.add(point.id);
+        }
+      }
+    }
+  }
+  for (const edge of [...data.edges, ...getOutline().topicEdges]) {
+    if (course.has(edge.a)) bright.add(edge.b);
+    else if (course.has(edge.b)) bright.add(edge.a);
+    if (edge.a === ui.selection) bright.add(edge.b);
+    else if (edge.b === ui.selection) bright.add(edge.a);
+  }
+  sphereFocusCache = { key: ui.selection, bright, course };
+  return sphereFocusCache;
 }
 
 function dimOf(v) {
@@ -112,6 +149,7 @@ function drawEdges3D(ctx, t, edges) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const activeSel = ui.level === 'inner' ? ui.innerSelection : ui.selection;
+  const focus = ui.level === 'sphere' ? sphereFocus() : null;
   const labels = [];
   // 心跳光脉冲：连线跟着整片星海一起亮一点。
   const beat = 1 + (ui.idlePulse || 0) * 0.12;
@@ -121,28 +159,37 @@ function drawEdges3D(ctx, t, edges) {
     const pa = screenPos(e.pa);
     const pb = screenPos(e.pb);
     if (!visible(a => a, pa, pb)) continue;
-    const active = activeSel && (e.a === activeSel || e.b === activeSel);
+    // 课程关系线只要有一端属于选中项的课程就亮，选中知识点也能看见整门课的对外关系。
+    const active = !!activeSel && (
+      e.kind === 'top'
+        ? focus && (focus.course.has(e.a) || focus.course.has(e.b))
+        : e.a === activeSel || e.b === activeSel
+    );
     const front = clamp((e.pa.depth + e.pb.depth) * 0.5, 0, 1);
     let alpha = (0.2 + front * 0.14) * (0.7 + front * 0.3);
     if (ui.level === 'inner') alpha *= 0.82;
     if (e.kind === 'chapter') alpha *= 0.58;
     if (e.kind === 'point') alpha *= 0.42;
     if (e.kind === 'topic') alpha *= 1.18;
-    if (activeSel) alpha = active ? 0.58 : alpha * 0.2;
+    if (activeSel) {
+      if (active) alpha = Math.max(alpha, 0.92);
+      else alpha *= 0.1;
+    }
     if (ui.searchTerm && ui.level === 'sphere') alpha *= 0.25;
-    alpha = clamp(alpha * style.edgeBrightness, 0, 0.66) * beat;
+    alpha = clamp(active ? alpha : alpha * style.edgeBrightness, 0, active ? 1 : 0.66) * beat;
     const goldEdge = edgeIsMastered(e.pa.node, e.pb.node);
     const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.node, e.pb.node) : edgeDefaultRgb(e.pa.node, e.pb.node);
+    const edgeColor = active ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb;
 
-    ctx.strokeStyle = rgba(edgeRgb, goldEdge ? Math.min(0.34, alpha * 0.24) : alpha * 0.16);
-    ctx.lineWidth = active ? 8 : 5.2;
+    ctx.strokeStyle = rgba(edgeColor, goldEdge ? Math.min(0.34, alpha * 0.24) : active ? 0.26 : alpha * 0.16);
+    ctx.lineWidth = active ? 9 : 5.2;
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);
     ctx.lineTo(pb.x, pb.y);
     ctx.stroke();
 
-    ctx.strokeStyle = rgba(edgeRgb, goldEdge ? Math.min(0.86, alpha * 1.08) : Math.min(1, alpha));
-    ctx.lineWidth = active ? 1.45 : 0.95;
+    ctx.strokeStyle = rgba(edgeColor, goldEdge ? Math.min(0.86, alpha * 1.08) : Math.min(1, alpha));
+    ctx.lineWidth = active ? 1.5 : 0.95;
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);
     ctx.lineTo(pb.x, pb.y);
@@ -215,7 +262,10 @@ function drawHalos3D(ctx, t, visuals) {
     const active = isSelected(v);
     const hovered = isHovered(v);
     const rad = radiusOf(v);
-    const rgb = masteryRgb(v.node);
+    const baseRgb = masteryRgb(v.node);
+    // 与 WebGL 路径一致：非聚焦节点把颜色压到暗灰，而不只是降透明度。
+    const focus = ui.level === 'sphere' ? sphereFocus() : null;
+    const rgb = focus && !focus.bright.has(v.id) ? baseRgb.map((c) => Math.round(c * 0.32)) : baseRgb;
     const a = (0.16 + v.depth * 0.2) * dim * (active ? 1.5 : hovered ? 1.25 : 1) * beat;
     const haloR = rad * (active ? 8.5 : 6.6) * (1 + (ui.idlePulse || 0) * 0.06);
     const g = ctx.createRadialGradient(p.x, p.y, rad * 0.1, p.x, p.y, haloR);
@@ -273,7 +323,9 @@ function drawCores3D(ctx, t, visuals) {
     const hovered = isHovered(v);
     const rad = radiusOf(v);
     const frontBoost = 0.72 + v.depth * 0.28;
-    const rgb = masteryRgb(v.node);
+    const baseRgb = masteryRgb(v.node);
+    const focus = ui.level === 'sphere' ? sphereFocus() : null;
+    const rgb = focus && !focus.bright.has(v.id) ? baseRgb.map((c) => Math.round(c * 0.32)) : baseRgb;
 
     ctx.fillStyle = rgba(rgb, 0.86 * dim * frontBoost);
     ctx.beginPath();

@@ -7,7 +7,8 @@ import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet 
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
 import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
-import { pathOf } from '../outline.js';
+import { pathOf, getEntity, getOutline, chaptersOf, pointsOf } from '../outline.js';
+import { data } from '../store.js';
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
 import { transitionAt, transitionPoint, coverRadius, endTransition } from './transition.js';
@@ -102,12 +103,53 @@ function sphereChainDistance(id) {
   return order.size - 1 - order.get(id);
 }
 
+/**
+ * 球面层选中项的聚焦集合：
+ * - bright：保持原色（上属链 + 整门课程 + 关系线另一端）；
+ * - course：选中项所属课程的全部节点，用于判断课程关系线该不该亮。
+ */
+let sphereFocusCache = { key: '', bright: null, course: null };
+function sphereFocusSets() {
+  if (!ui.selection) return null;
+  if (sphereFocusCache.key === ui.selection) return sphereFocusCache;
+  const bright = new Set();
+  const course = new Set();
+  const chain = sphereSelectionChain();
+  if (chain) for (const id of chain) bright.add(id);
+  const entity = getEntity(ui.selection);
+  if (entity) {
+    const own = getEntity(entity.courseId);
+    if (own) {
+      course.add(own.id);
+      bright.add(own.id);
+      for (const chapter of chaptersOf(own.id)) {
+        course.add(chapter.id);
+        bright.add(chapter.id);
+        for (const point of pointsOf(chapter.id)) {
+          course.add(point.id);
+          bright.add(point.id);
+        }
+      }
+    }
+  }
+  const outline = getOutline();
+  for (const edge of [...data.edges, ...outline.topicEdges]) {
+    // 与这门课相连的关系线另一端也保持原色，才能看清“连到谁”。
+    if (course.has(edge.a)) bright.add(edge.b);
+    else if (course.has(edge.b)) bright.add(edge.a);
+    if (edge.a === ui.selection) bright.add(edge.b);
+    else if (edge.b === ui.selection) bright.add(edge.a);
+  }
+  sphereFocusCache = { key: ui.selection, bright, course };
+  return sphereFocusCache;
+}
+
 function outerDim(v) {
   if (ui.level !== 'sphere') return 1;
   if (!ui.selection) return 1;
-  const chain = sphereSelectionChain();
-  // 选中知识点时，所属章节和课程保持全亮，而不是只剩知识点一颗星。
-  return chain && chain.has(v.id) ? 1 : 0.3;
+  const focus = sphereFocusSets();
+  // 选中知识点时，所属课程、上属章节、关系邻居都保持原色，其余压暗。
+  return focus && focus.bright.has(v.id) ? 1 : 0.55;
 }
 
 function depthDim(v) {
@@ -530,6 +572,7 @@ class WebGLScene {
     }
     const active = selectedId();
     const hover = hoveredId();
+    const sphereFocus = ui.level === 'sphere' ? sphereFocusSets() : null;
     const style = scaledAppearance();
     const innerGraph = ui.innerGraph;
     const born = ui.level === 'inner' && innerGraph ? innerGraph.born : 0;
@@ -552,26 +595,38 @@ class WebGLScene {
       const pb = positions.get(e.pb.id);
       if (!pa || !pb) continue;
       if (!this.onScreen(pa, 100) && !this.onScreen(pb, 100)) continue;
-      const isActive = !!(active && (e.a === active || e.b === active));
+      // 课程关系线（top）只要有一端属于选中项的课程就亮，这样选中知识点也能看见整门课的对外关系。
+      const isActive = !!(active && (
+        e.kind === 'top'
+          ? sphereFocus && (sphereFocus.course.has(e.a) || sphereFocus.course.has(e.b))
+          : e.a === active || e.b === active
+      ));
       const front = clamp((e.pa.depth + e.pb.depth) * 0.5, 0, 1);
       let alpha = (0.2 + front * 0.14) * (0.7 + front * 0.3);
       if (ui.level === 'inner') alpha *= 0.82;
       if (e.kind === 'chapter') alpha *= 0.58;
       if (e.kind === 'point') alpha *= 0.42;
       if (e.kind === 'topic') alpha *= 1.18;
-      if (active) alpha = isActive ? 0.58 : alpha * 0.2;
-      alpha = clamp(alpha * style.edgeBrightness, 0, 0.66);
+      if (active) {
+        if (isActive) {
+          // 选中项的关系线要明显发亮，不能被全局亮度再次压回去。
+          alpha = Math.max(alpha, 0.92);
+        } else {
+          alpha *= 0.1;
+        }
+      }
+      alpha = isActive ? clamp(alpha, 0, 1) : clamp(alpha * style.edgeBrightness, 0, 0.66);
       const gold = edgeIsMastered(e.pa.node, e.pb.node);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.node, e.pb.node) : edgeDefaultRgb(e.pa.node, e.pb.node);
-      const color = rgbHex(edgeRgb);
+      const color = rgbHex(isActive ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb);
       // 心跳时关系光丝跟着亮一点，让“整片星海亮一下”也扫到连线。
       const beat = 1 + (ui.idlePulse || 0) * 0.12;
-      const glowWidth = isActive ? 8 : 5.2;
-      const mainWidth = isActive ? 1.45 : 0.95;
+      const glowWidth = isActive ? 9 : 5.2;
+      const mainWidth = isActive ? 1.5 : 0.95;
       this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
         width: glowWidth,
         color,
-        alpha: Math.min(1, (gold ? Math.min(0.3, alpha * 0.24) : alpha * 0.16) * beat)
+        alpha: Math.min(1, (gold ? Math.min(0.3, alpha * 0.24) : isActive ? 0.26 : alpha * 0.16) * beat)
       });
       this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
         width: mainWidth,
@@ -615,11 +670,13 @@ class WebGLScene {
         const set = innerSelectionSet(ui.innerSelection);
         dim *= set && set.has(v.id) ? 0.72 : 0.16;
       }
-      const rgb = masteryRgb(v.node);
+      let rgb = masteryRgb(v.node);
+      // 无关节点不只降透明度，直接把颜色压到暗灰（约 0x40 级别），对比更明确。
+      if (sphereFocus && !sphereFocus.bright.has(v.id)) rgb = rgb.map((c) => Math.round(c * 0.32));
       this.drawNode(v.id, p.x, p.y, rad, v.depth, dim, isActive, isHovered, rgb, 1, v.kind === 'point', lowDetail, t, style.nodeBrightness, 1, style.nodeStarSize);
       labelNodes.push({ v, p, rad, dim, selected: isActive || isHovered });
       if (isActive) {
-        this.drawRings(p.x, p.y, rad, rgb, true, t);
+        this.drawRings(p.x, p.y, rad, masteryRgb(v.node), true, t);
         ringDrawn = true;
       }
     }
@@ -709,15 +766,18 @@ class WebGLScene {
       if (e.kind === 'hierarchy') alpha *= 0.58;
       if (petalNode) alpha *= 0.72;
       if (e.kind === 'topic') alpha *= 1.18;
-      if (ui.selection) alpha = active ? 0.58 : alpha * 0.2;
-      alpha = clamp(alpha * style.edgeBrightness, 0, 0.66) * appear;
+      if (ui.selection) {
+        if (active) alpha = Math.max(alpha, 0.9);
+        else alpha *= 0.1;
+      }
+      alpha = clamp((active ? alpha : alpha * style.edgeBrightness), 0, active ? 1 : 0.66) * appear;
       if (alpha <= 0.004) continue;
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
-      const color = rgbHex(edgeRgb);
-      const glowWidth = petalNode ? 6 : active ? 8 : 5.2;
-      const mainWidth = active ? 1.45 : 0.95;
-      const glowAlpha = Math.min(1, gold ? Math.min(0.3, alpha * 0.24) : alpha * 0.16);
+      const color = rgbHex(active ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb);
+      const glowWidth = petalNode ? 6 : active ? 9 : 5.2;
+      const mainWidth = active ? 1.5 : 0.95;
+      const glowAlpha = Math.min(1, gold ? Math.min(0.3, alpha * 0.24) : active ? 0.26 : alpha * 0.16);
       const mainAlpha = Math.min(1, gold ? Math.min(0.8, alpha * 1.08) : alpha);
       if (externalEdge) {
         strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
@@ -773,10 +833,13 @@ class WebGLScene {
       if (ui.selection) {
         const hot = labelState.hot.has(n.id);
         if (n.id === ui.selection) dim = Math.min(1, dim * 1.3);
-        else if (ui.selection !== graph.center.id) dim *= hot ? 1.15 : 0.28;
+        else if (ui.selection !== graph.center.id) dim *= hot ? 1.15 : 0.6;
         else dim *= hot ? 1.15 : 1;
       }
-      const rgb = masteryRgb(n.entity);
+      const rgbBase = masteryRgb(n.entity);
+      // 与星海一致：非聚焦节点直接把颜色压暗，不只压透明度。
+      const hot = !!ui.selection && labelState.hot.has(n.id);
+      const rgb = ui.selection && !hot && n.id !== ui.selection ? rgbBase.map((c) => Math.round(c * 0.32)) : rgbBase;
       this.drawNode(n.id, p.x, p.y, rad, depth, clamp(dim, 0, 1), selected, n.id === hover, rgb, 1, n.kind === 'point', false, t, style.nodeBrightness, compact ? 0.7 : 1, style.nodeStarSize);
       if (showLabelFor(n)) {
         this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);
