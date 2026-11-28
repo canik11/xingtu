@@ -93,6 +93,7 @@ function nodeSection(node) {
           <span class="doc-node-cat">${esc(categoryName(node.cat))}</span>
           <h3>${esc(node.name)}</h3>
           <span class="doc-node-count">${countNote(note)} 条</span>
+          <span class="doc-node-mastery" title="课程掌握度：已掌握的知识点占比">${Math.round(courseMasteryRatio(node) * 100)}%</span>
         </div>
         <button class="link-btn doc-node-add" type="button" data-add-node="${esc(node.id)}">＋ 添加条目</button>
       </header>
@@ -100,6 +101,32 @@ function nodeSection(node) {
       ${rows ? `<div class="doc-tree">${rows}</div>` : '<p class="doc-empty">这门课程还没有章节。</p>'}
       <div class="doc-node-tail" data-drop-section="${esc(node.id)}"></div>
     </section>`;
+}
+
+// 课程整体掌握度：叶子（知识点）条目里已打勾的比例。
+function courseMasteryRatio(node) {
+  let total = 0;
+  let done = 0;
+  const walk = (list) => {
+    for (const block of list || []) {
+      if (block.children && block.children.length) walk(block.children);
+      else {
+        total += 1;
+        if (data.mastery && data.mastery[block.id]) done += 1;
+      }
+    }
+  };
+  walk(node.note || []);
+  return total ? done / total : 0;
+}
+
+function updateCourseMastery(nodeId) {
+  const section = nodeSectionEl(nodeId);
+  const label = section && section.querySelector('.doc-node-mastery');
+  if (!label) return;
+  const node = data.nodes.find((n) => n.id === nodeId);
+  if (!node) return;
+  label.textContent = `${Math.round(courseMasteryRatio(node) * 100)}%`;
 }
 
 function render(focusId = null, caret = 'end') {
@@ -1322,6 +1349,7 @@ function onDocClick(event) {
     if (box) box.textContent = next ? '✓' : '';
     // 这一条的掌握度变化会改变所有上层条目的百分比，一并刷新。
     refreshAncestorRatios(mastery.closest('.doc-row'));
+    updateCourseMastery(mastery.closest('.doc-row')?.dataset.node);
     sfx.mastery(next);
     setStatus(next ? `已标记掌握「${entity.name}」` : `已取消掌握「${entity.name}」`);
     return;
@@ -1550,6 +1578,10 @@ export function bindGlobalDoc() {
     'pointerdown',
     (event) => {
       if (nodePop && !nodePop.contains(event.target)) closeNodePop();
+      // 点 ⌁ 按钮本身会重新打开关系浮层，所以不算「点到外面」。
+      if (topicPop && !topicPop.contains(event.target) && !event.target.closest('.doc-rel')) {
+        closeTopicPop();
+      }
     },
     true
   );

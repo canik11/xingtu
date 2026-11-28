@@ -1291,6 +1291,11 @@ body.doc-open .modal-layer { z-index: 90; }
   color: #667d9e;
   font-size: 10px;
 }
+.doc-node-mastery {
+  color: #7d94b4;
+  font-size: 10px;
+  letter-spacing: .04em;
+}
 .doc-node-add {
   flex: none;
   font-size: 11px;
