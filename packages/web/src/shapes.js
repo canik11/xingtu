@@ -2,12 +2,12 @@
 // 形状选择属于本机视觉偏好，存 localStorage，不写进知识数据。
 //
 // 每个形状同时提供三套几何：
-//   shapeVolumePoint(shape, i, n, anchor) —— 体积内采样：星尘按形状特征分布，
+//   shapeVolumePoint(shape, i, n, anchor) —— 星尘采样：贴在形状的表面 / 管壁上，
 //                                            anchor=true 时在体积内均匀分层，供节点锚点使用；
-//   shapePoint(shape, i, n)               —— 沿轮廓/骨架的采样，用于形状图标；
+//   shapePoint(shape, i, n)               —— 表面采样：课程节点落在这里，形状一眼可辨；
 //   shapeSkeleton(shape, detail)          —— 轮廓折线，负责让形状一眼可辨。
-// 节点不再沿一条骨架路径排队：课程锚点落在体积内部，章节/知识点围着各自的课程
-// 长成一团团星云；完全展开时也铺满整块空间，而不是在轮廓线上挤成一条乱线。
+// 所有非球形样式都是封闭 / 准封闭的几何体：课程节点均匀铺在表面上，
+// 章节 / 知识点围着各自的课程长成一团团星云，不再沿骨架线一字排开。
 import { TAU } from '@starmap/core';
 import { ui } from './state.js';
 
@@ -585,7 +585,7 @@ export function shapeSkeleton(shape, detail = 90) {
 // 输入输出都是世界坐标；time 为秒，scale 是当前骨架的外半径，strength ∈ [0,1] 负责渐入。
 const IDLE_LABELS = {
   sphere: '呼吸',
-  vortex: '旋涌',
+  vortex: '翻卷',
   helix: '扭转',
   torus: '环流',
   lattice: '声子',
@@ -595,7 +595,8 @@ const IDLE_LABELS = {
 
 const IDLE_NOTES = {
   sphere: '呼吸 = 整个星球沿半径同步胀缩，球面各层一起起伏',
-  vortex: '旋涌 = 三条旋臂绕纺锤中轴差速旋转，内圈快外圈慢，漩涡缓缓翻卷',
+  vortex:
+    '翻卷 = 纺锤表面一边自转一边被拧：上下两层错位旋转，中轴一收一放，波纹顺着轴向上淌',
   helix: '扭转 = 一道行波沿中轴传过双链，两条主链与链间横档跟着翻卷',
   torus: '环流 = 星尘沿管壁切向环流，环面像被一圈圈拧动',
   lattice: '声子 = 疏密行波沿晶格棱传递，节点在棱上轻声振动',
@@ -603,7 +604,7 @@ const IDLE_NOTES = {
   binary: '进动 = 轨道面缓慢进动，两片叶瓣上下交错浮动'
 };
 
-/** 绕任意单位轴旋转（Rodrigues），用于星涡差速旋转与星环环流。 */
+/** 绕任意单位轴旋转（Rodrigues），用于星环沿管壁环流。 */
 function axisAngle(p, axis, angle) {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -619,9 +620,6 @@ function axisAngle(p, axis, angle) {
     z: p.z * c + cr.z * s + axis.z * d * (1 - c)
   };
 }
-
-/** 星涡的中轴（随漩涡一起倾斜）。 */
-const VORTEX_AXIS = unitize(tiltX({ x: 0, y: 1, z: 0 }, VORTEX_TILT));
 
 /** 晶格的三根棱方向（随晶格骨架一起倾斜），形变沿最近的那根棱振动。 */
 const LATTICE_AXES = [
@@ -646,13 +644,24 @@ export function shapeIdlePoint(shape, p, time, scale, strength) {
 
   switch (shape) {
     case 'vortex': {
-      // 旋涌：三条旋臂绕纺锤中轴差速旋转，只保留很轻的差速——漩涡始终在翻卷，
-      // 但节点不会被甩出去织成乱线。
-      const r = Math.hypot(p.x, p.z) / R;
-      const omega = 0.09 + 0.05 / (1 + r * 2);
-      const swirl = axisAngle(p, VORTEX_AXIS, s * omega * time);
-      const pulse = 1 + s * 0.015 * Math.sin(time * 0.8);
-      return { x: swirl.x * pulse, y: swirl.y * pulse, z: swirl.z * pulse };
+      // 翻卷：先回到纺锤本地坐标，再叠三层同源的形变——
+      // ① 整体缓慢自旋，叠加随高度变化的周期错位，表面被拧出螺旋；
+      // ② 中轴吞吐：径向一收一放、轴向反向，像漩涡在吸气；
+      // ③ 螺线行波沿中轴向上传播，表面荡开流动的环形波纹。
+      // 幅度都控制在百分之几，节点不会被甩出去织成乱线。
+      const local = tiltX(p, -VORTEX_TILT);
+      const half = Math.max(0.001, VORTEX_HEIGHT * 0.5 * R);
+      const h = Math.max(-1, Math.min(1, local.y / half));
+      const twist = s * (0.09 * time + 0.3 * Math.sin(time * 0.55) * h);
+      const spun = spinY(local, twist);
+      const breath = Math.sin(time * 0.9);
+      const radial = 1 + s * 0.055 * breath;
+      const axial = 1 - s * 0.045 * breath;
+      const ripple = 1 + s * 0.025 * Math.sin(time * 1.5 - h * 4);
+      return tiltX(
+        { x: spun.x * radial * ripple, y: spun.y * axial, z: spun.z * radial * ripple },
+        VORTEX_TILT
+      );
     }
     case 'helix': {
       // 双螺旋：扭转角沿 Y 轴滑行，形成一道从下往上（或反向）传过的行波。
