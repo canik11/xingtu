@@ -13,6 +13,7 @@ import { stripMathDelimiters } from './math/label-math.js';
 import { updateStats } from './stats.js';
 import * as sfx from './audio/sfx.js';
 import { openDocNote } from './ui/global-doc.js';
+import { updateDock } from './ui/dock.js';
 
 export function getLevel() {
   return ui.level;
@@ -196,6 +197,8 @@ export function enterSphere(animate = true) {
   ui.selection = null;
   ui.hover = null;
   ui.hoverEdge = null;
+  // 回到星海时清掉底部 Dock：局部视图里选中的节点不该跟着回到全局。
+  updateDock();
   clearTransition();
   if (animate) {
     startTransition({ kind: 'sphere', origin, screenFrom, dur: 1350 });
