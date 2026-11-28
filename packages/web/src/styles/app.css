@@ -1408,6 +1408,52 @@ body.doc-open .modal-layer { z-index: 90; }
 }
 .doc-rel-x:hover { background: rgba(255, 120, 105, .16); color: #ffb1a6; }
 .doc-rel-empty { padding: 5px 2px; color: #6f86a5; font-size: 11px; }
+/* 「连到」的树形选择：课程 → 章节 → 知识点，点一下即选中。 */
+.doc-rel-tree {
+  max-height: 216px;
+  margin-bottom: 6px;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid rgba(160, 200, 255, .2);
+  border-radius: 7px;
+  background: rgba(8, 14, 26, .92);
+}
+.doc-rel-branch > summary {
+  padding: 3px 5px;
+  border-radius: 5px;
+  color: #b9d2ef;
+  font-size: 11.5px;
+  cursor: pointer;
+  list-style: none;
+}
+.doc-rel-branch > summary::-webkit-details-marker { display: none; }
+.doc-rel-branch > summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 12px;
+  color: #6f8fb8;
+  transition: transform .15s;
+}
+.doc-rel-branch[open] > summary::before { transform: rotate(90deg); }
+.doc-rel-branch > summary:hover { background: rgba(120, 180, 255, .09); }
+.doc-rel-course > summary { color: #d7e9ff; font-weight: 600; }
+.doc-rel-branch .doc-rel-branch { margin-left: 10px; }
+.doc-rel-leaves { margin: 2px 0 4px 14px; }
+.doc-rel-leaf {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #a8c4e2;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.doc-rel-leaf:hover { background: rgba(120, 180, 255, .12); color: #e3f1ff; }
+.doc-rel-leaf.is-picked { background: rgba(120, 180, 255, .22); color: #fff; }
+.doc-rel-picked { color: #7d94b4; font-size: 10.5px; }
 .doc-pop-addrel {
   width: 100%;
   padding: 5px 10px;

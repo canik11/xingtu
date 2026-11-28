@@ -23,7 +23,7 @@ import { el, esc } from '../lib/dom.js';
 import { ui } from '../state.js';
 import { data, index, reindex, saveNow, scheduleSave } from '../store.js';
 import { toast } from './feedback.js';
-import { chaptersOf, getEntity, getOutline, pointsOf, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
+import { chaptersOf, getEntity, getOutline, pathOf, pointsOf, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
 import { rebuildFocus } from '../focus.js';
 import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
@@ -357,23 +357,43 @@ function closeTopicPop() {
 }
 
 function courseLabel(entity) {
-  const course = getEntity(entity.courseId);
-  return course ? `${course.name} · ${entity.name}` : entity.name;
+  const path = pathOf(entity.id);
+  if (path && path.length) return path.map((item) => item.name).join(' · ');
+  return entity.name;
 }
 
-/** 第二级下拉：只列该课程内的章节与知识点，按章节分组，避免跨课程平铺大列表。 */
-function relTargetOptions(courseId, excludeId) {
+/** 目标选择：课程 → 章节 → 知识点的树，展开后点一下即可选中。 */
+function relTreeHtml(entity) {
   const parts = [];
-  for (const chapter of chaptersOf(courseId)) {
-    const chapterOption = chapter.id === excludeId ? '' : `<option value="${esc(chapter.id)}">◉ 连接整章</option>`;
-    const pointOptions = pointsOf(chapter.id)
-      .filter((point) => point.id !== excludeId)
-      .map((point) => `<option value="${esc(point.id)}">· ${esc(point.name)}</option>`)
+  for (const course of getOutline().courses || []) {
+    const chapterNodes = chaptersOf(course.id)
+      .map((chapter) => {
+        const points = pointsOf(chapter.id)
+          .filter((point) => point.id !== entity.id)
+          .map(
+            (point) =>
+              `<button class="doc-rel-leaf" type="button" data-target="${esc(point.id)}">${esc(point.name)}</button>`
+          )
+          .join('');
+        const chapterLeaf =
+          chapter.id === entity.id
+            ? ''
+            : `<button class="doc-rel-leaf" type="button" data-target="${esc(chapter.id)}">◉ 连接整章</button>`;
+        if (!chapterLeaf && !points) return '';
+        return `<details class="doc-rel-branch">
+          <summary>${esc(chapter.name)}</summary>
+          <div class="doc-rel-leaves">${chapterLeaf}${points}</div>
+        </details>`;
+      })
+      .filter(Boolean)
       .join('');
-    if (!chapterOption && !pointOptions) continue;
-    parts.push(`<optgroup label="${esc(chapter.name)}">${chapterOption}${pointOptions}</optgroup>`);
+    if (!chapterNodes) continue;
+    parts.push(`<details class="doc-rel-branch doc-rel-course">
+      <summary>${esc(course.name)}</summary>
+      ${chapterNodes}
+    </details>`);
   }
-  return parts.join('') || '<option value="" disabled>这门课程还没有可连的条目</option>';
+  return parts.join('') || '<div class="doc-rel-empty">还没有可连的条目</div>';
 }
 
 // 章节/知识点行上的「⌁」：编辑它与别的章节、知识点之间的跨层级关系。
@@ -385,13 +405,6 @@ function openTopicPop(blockId) {
   closeNodePop();
   closeTopicPop();
   const edges = topicEdgesFor(entity.id) || [];
-  const courses = getOutline().courses || [];
-  const courseOptions = courses
-    .map(
-      (course) =>
-        `<option value="${esc(course.id)}"${course.id === entity.courseId ? ' selected' : ''}>${esc(course.name)}</option>`
-    )
-    .join('');
   const pop = document.createElement('div');
   pop.className = 'doc-node-pop is-wide';
   pop.setAttribute('role', 'dialog');
@@ -414,14 +427,12 @@ function openTopicPop(blockId) {
             .join('')
         : '<div class="doc-rel-empty">还没有跨层级关系</div>'
     }</div>
-    <label class="doc-pop-field">
-      <span>课程</span>
-      <select class="doc-rel-course">${courseOptions}</select>
-    </label>
-    <label class="doc-pop-field">
+    <div class="doc-pop-field">
       <span>连到</span>
-      <select class="doc-rel-target">${relTargetOptions(entity.courseId, entity.id)}</select>
-    </label>
+      <input type="hidden" class="doc-rel-target" value="">
+      <div class="doc-rel-tree" role="tree">${relTreeHtml(entity)}</div>
+      <div class="doc-rel-picked">尚未选择目标</div>
+    </div>
     <label class="doc-pop-field">
       <span>说明</span>
       <input class="doc-rel-label-input" type="text" maxlength="12" placeholder="例如：前置 / 相关 / 对比">
@@ -433,11 +444,18 @@ function openTopicPop(blockId) {
   el.docLayer.appendChild(pop);
   topicPop = pop;
   positionNodePop(pop, row);
-  const courseSelect = pop.querySelector('.doc-rel-course');
-  const targetSelect = pop.querySelector('.doc-rel-target');
-  if (courseSelect && targetSelect) {
-    courseSelect.addEventListener('change', () => {
-      targetSelect.innerHTML = relTargetOptions(courseSelect.value, entity.id);
+  const tree = pop.querySelector('.doc-rel-tree');
+  if (tree) {
+    tree.addEventListener('click', (event) => {
+      const leaf = event.target.closest('.doc-rel-leaf');
+      if (!leaf) return;
+      event.preventDefault();
+      tree.querySelectorAll('.doc-rel-leaf.is-picked').forEach((node) => node.classList.remove('is-picked'));
+      leaf.classList.add('is-picked');
+      pop.querySelector('.doc-rel-target').value = leaf.dataset.target;
+      const picked = pop.querySelector('.doc-rel-picked');
+      const name = (leaf.textContent || '').replace('◉ ', '').trim();
+      if (picked) picked.textContent = `已选：${name}`;
     });
   }
   pop.querySelector('[data-topic-cancel]').addEventListener('click', closeTopicPop);
@@ -451,7 +469,7 @@ function openTopicPop(blockId) {
     openTopicPop(blockId);
   });
   pop.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
+    if (event.key !== 'Enter' || event.target.closest('.doc-rel-tree')) return;
     event.preventDefault();
     addTopicRel(entity.id, pop);
   });
@@ -460,7 +478,10 @@ function openTopicPop(blockId) {
 function addTopicRel(entityId, pop) {
   const target = pop.querySelector('.doc-rel-target')?.value;
   const label = (pop.querySelector('.doc-rel-label-input')?.value || '').trim().slice(0, 12);
-  if (!target || target === entityId) return;
+  if (!target || target === entityId) {
+    toast('先在「连到」里点选一个目标');
+    return;
+  }
   const key = topicKey(entityId, target);
   if ((data.topicEdges || []).some((edge) => topicKey(edge.a, edge.b) === key)) {
     toast('这两条已经连过了');
