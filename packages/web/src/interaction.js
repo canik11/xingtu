@@ -372,7 +372,7 @@ export function bindInteraction() {
       deleteSelected();
       return;
     }
-    // 回车：把当前选中的节点带进星河长卷并定位（等同底部「查看笔记」）。
+    // 回车：把当前选中的节点带进星河长卷并定位（等同底部「打开长卷」）。
     if (e.key === 'Enter' && !mod && !e.altKey && !textField(e.target) && ui.selection) {
       e.preventDefault();
       openDocNote(ui.selection);
