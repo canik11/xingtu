@@ -146,6 +146,9 @@ const RIPPLE_RINGS = [
   { r: 1.0, y: 0.2, pitch: -1.16, yaw: 0.2, alpha: 0.32 }
 ];
 
+/** 星波每层环的管半径：四层环面都是有厚度的封闭管，而不是一条线。 */
+const RIPPLE_TUBE = 0.08;
+
 function rippleAt(k, a) {
   const ring = RIPPLE_RINGS[k];
   const p = tiltX({ x: Math.cos(a) * ring.r, y: 0, z: Math.sin(a) * ring.r }, ring.pitch);
@@ -165,6 +168,62 @@ function binaryAt(t) {
   const c = Math.cos(BINARY_YAW);
   const sn = Math.sin(BINARY_YAW);
   return tiltX({ x: x0 * c - z0 * sn, y: y0, z: x0 * sn + z0 * c }, BINARY_TILT);
+}
+
+/** 双星 8 字轨道的管半径：轨道升级成有厚度的封闭管。 */
+const BINARY_TUBE = 0.14;
+
+/**
+ * 管壁表面点：由中心线函数、参数 t、截面角 angle 和管半径 tube 求出。
+ * 把“骨架线”升级成有表面积的封闭管体，节点才能均匀铺在表面上。
+ */
+function tubeSurface(centerFn, t, angle, tube) {
+  const p = centerFn(t);
+  const q = centerFn(t + 0.01);
+  const tx = q.x - p.x;
+  const ty = q.y - p.y;
+  const tz = q.z - p.z;
+  const len = Math.hypot(tx, ty, tz) || 1;
+  const ux = tx / len;
+  const uy = ty / len;
+  const uz = tz / len;
+  // 径向 = up × tangent；切向接近竖直时退化成 x 轴方向。
+  let rx = uz;
+  let rz = -ux;
+  let rl = Math.hypot(rx, rz);
+  if (rl < 1e-4) {
+    rx = 1;
+    rz = 0;
+    rl = 1;
+  }
+  rx /= rl;
+  rz /= rl;
+  // 副法向 = tangent × radial。
+  const bx = uy * rz;
+  const by = uz * rx - ux * rz;
+  const bz = -uy * rx;
+  const c = Math.cos(angle) * tube;
+  const s = Math.sin(angle) * tube;
+  return {
+    x: p.x + rx * c + bx * s,
+    y: p.y + by * s,
+    z: p.z + rz * c + bz * s
+  };
+}
+
+/** 双螺旋两条链的管壁表面点。 */
+function helixTubePoint(t, chain, angle, tube) {
+  return tubeSurface((tt) => helixAt(tt, chain), t, angle, tube);
+}
+
+/** 星波某层波环的管壁表面点。 */
+function rippleTubePoint(k, a, angle, tube) {
+  return tubeSurface((aa) => rippleAt(k, aa), a, angle, tube);
+}
+
+/** 双星 8 字轨道的管壁表面点。 */
+function binaryTubePoint(t, angle, tube) {
+  return tubeSurface(binaryAt, t, angle, tube);
 }
 
 /**
@@ -192,14 +251,9 @@ export function shapeVolumePoint(shape, i, count, anchor = false) {
       // 星点沿两条主链的厚管缠绕，双螺旋的拧法不会被内部杂点盖住。
       const chain = i % 2;
       const t = jitter(i, 51);
-      const rho = Math.cbrt(jitter(i, 52)) * HELIX_TUBE * 0.9;
-      const a = jitter(i, 53) * TAU;
-      const theta = t * TAU * HELIX_SPINS + chain * Math.PI;
-      return {
-        x: Math.cos(theta) * HELIX_R + Math.cos(a) * rho,
-        y: (t - 0.5) * HELIX_H + (jitter(i, 54) - 0.5) * rho * 0.8,
-        z: Math.sin(theta) * HELIX_R + Math.sin(a) * rho
-      };
+      const angle = jitter(i, 52) * TAU;
+      const tube = HELIX_TUBE * (0.86 + 0.14 * jitter(i, 53));
+      return helixTubePoint(t, chain, angle, tube);
     }
     case 'torus': {
       // 星环：星点贴着环面管壁，内侧留空，甜甜圈的“中空”就露出来了。
@@ -229,19 +283,16 @@ export function shapeVolumePoint(shape, i, count, anchor = false) {
       );
     }
     case 'wave': {
-      // 星波：星点铺在四层波环上，一圈圈荡开的层次感不会糊成球。
+      // 星波：星点贴在四层环面的管壁上，一圈圈荡开的层次感不会糊成球。
       const k = i % RIPPLE_RINGS.length;
       const per = Math.max(1, Math.ceil(n / RIPPLE_RINGS.length));
       const a = ((Math.floor(i / RIPPLE_RINGS.length) + jitter(i, 81)) / per) * TAU;
-      const p = rippleAt(k, a);
-      return {
-        x: p.x + (jitter(i, 82) - 0.5) * 0.05,
-        y: p.y + (jitter(i, 83) - 0.5) * 0.05,
-        z: p.z + (jitter(i, 84) - 0.5) * 0.05
-      };
+      const angle = jitter(i, 82) * TAU;
+      const tube = RIPPLE_TUBE * (0.86 + 0.14 * jitter(i, 83));
+      return rippleTubePoint(k, a, angle, tube);
     }
     case 'binary': {
-      // 双星：大部分点沿着 8 字轨道填成光管，少量聚在两颗主星旁。
+      // 双星：大部分点贴着 8 字轨道的管壁铺成光管，少量聚在两颗主星旁。
       const starShare = Math.max(2, Math.round(n * 0.1));
       if (i < starShare) {
         const side = i % 2;
@@ -251,14 +302,9 @@ export function shapeVolumePoint(shape, i, count, anchor = false) {
         return { x: c.x + dir.x * rad, y: c.y + dir.y * rad, z: c.z + dir.z * rad };
       }
       const t = jitter(i, 92) * TAU;
-      const p = binaryAt(t);
-      const thick = Math.cbrt(jitter(i, 93)) * 0.1;
-      const a = jitter(i, 94) * TAU;
-      return {
-        x: p.x + Math.cos(a) * thick,
-        y: p.y + (jitter(i, 95) - 0.5) * thick,
-        z: p.z + Math.sin(a) * thick
-      };
+      const angle = jitter(i, 93) * TAU;
+      const tube = BINARY_TUBE * (0.86 + 0.14 * jitter(i, 94));
+      return binaryTubePoint(t, angle, tube);
     }
     case 'sphere':
     default:
@@ -325,8 +371,9 @@ function anchorVolumePoint(shape, i, count) {
 }
 
 /**
- * 形状轮廓第 i 个点的单位坐标（大致落在 [-1,1] 的立方体内）。
- * 用于形状图标：沿轮廓/骨架采样，保证每个形状的图标一眼可辨。
+ * 形状表面第 i 个点的单位坐标（大致落在 [-1,1] 的立方体内）。
+ * 课程节点落在这里：均匀铺在封闭几何体的表面 / 轮廓上，形状一眼可辨。
+ * 图标也用它采样。
  * @param {string} shape
  * @param {number} i
  * @param {number} count
@@ -335,37 +382,22 @@ export function shapePoint(shape, i, count) {
   const n = Math.max(1, count);
   switch (shape) {
     case 'vortex': {
-      // 星涡：三条旋臂按高度均布。
-      const arm = i % 3;
-      const per = Math.max(1, Math.ceil(n / 3));
-      const s = Math.min(1, (Math.floor(i / 3) + 0.5) / per);
-      return vortexArm(s, arm);
+      // 星涡：纺锤形旋转体的表面，按高度均分、方位用黄金角错开。
+      const s = Math.min(1, (i + 0.5) / n);
+      const phi = i * GOLDEN * TAU;
+      const r = vortexRadius(s);
+      return tiltX(
+        { x: Math.cos(phi) * r, y: (s - 0.5) * VORTEX_HEIGHT, z: Math.sin(phi) * r },
+        VORTEX_TILT
+      );
     }
     case 'helix': {
-      // 双螺旋：两条主链（占 2/3 点）+ 链间横档（占 1/3 点）。
-      const chainCount = Math.max(4, Math.round(n * 0.66));
-      const rungCount = Math.max(2, n - chainCount);
-      if (i < chainCount) {
-        const chain = i % 2;
-        const k = Math.floor(i / 2);
-        const per = Math.max(1, Math.ceil(chainCount / 2));
-        const t = per <= 1 ? 0.5 : (k + 0.5) / per;
-        return helixAt(t, chain);
-      }
-      // 横档：在同一高度上连接两条链，像一道盘旋的阶梯。
-      const j = i - chainCount;
-      const perRung = 3;
-      const rung = Math.floor(j / perRung);
-      const u = ((j % perRung) + 0.5) / perRung;
-      const totalRungs = Math.max(1, Math.ceil(rungCount / perRung));
-      const t = (rung + 0.5) / totalRungs;
-      const a = helixAt(t, 0);
-      const b = helixAt(t, 1);
-      return {
-        x: a.x + (b.x - a.x) * u,
-        y: a.y,
-        z: a.z + (b.z - a.z) * u
-      };
+      // 双螺旋：两条螺旋管的管壁表面，节点均匀落在管壁圆周上。
+      const chain = i % 2;
+      const per = Math.max(1, Math.ceil(n / 2));
+      const t = (Math.floor(i / 2) + 0.5) / per;
+      const angle = i * GOLDEN * TAU;
+      return helixTubePoint(t, chain, angle, HELIX_TUBE);
     }
     case 'torus': {
       // 星环：主环与管壁各取一个黄金角相位。
@@ -374,31 +406,34 @@ export function shapePoint(shape, i, count) {
       return ringAt(u, v);
     }
     case 'lattice': {
-      // 正方体线框：12 条棱上均匀采点，形成清晰的晶格骨架。
-      const seg = i % LATTICE_EDGES.length;
-      const step = Math.floor(i / LATTICE_EDGES.length);
-      const steps = Math.max(1, Math.ceil(n / LATTICE_EDGES.length));
-      const t = (step + 0.5) / steps;
-      const [ax, ay, az, bx, by, bz] = LATTICE_EDGES[seg];
-      return tiltX(
-        {
-          x: (ax + (bx - ax) * t - 0.5) * LATTICE_SIZE,
-          y: (ay + (by - ay) * t - 0.5) * LATTICE_SIZE,
-          z: (az + (bz - az) * t - 0.5) * LATTICE_SIZE
-        },
-        LATTICE_TILT
-      );
+      // 晶格：立方体的六个表面，节点落在面上而不是棱上。
+      const face = i % 6;
+      const h = LATTICE_SIZE / 2;
+      const u = ((i * 0.6180339887 + 0.3) % 1) * 2 - 1;
+      const v = ((i * 0.4142135624 + 0.6) % 1) * 2 - 1;
+      const pos = [
+        [h, u * h, v * h],
+        [-h, u * h, v * h],
+        [u * h, h, v * h],
+        [u * h, -h, v * h],
+        [u * h, v * h, h],
+        [u * h, v * h, -h]
+      ][face];
+      return tiltX({ x: pos[0], y: pos[1], z: pos[2] }, LATTICE_TILT);
     }
     case 'wave': {
-      // 星波：四层环平分星尘，每层再均匀铺一圈。
+      // 星波：四层环面的管壁表面，每层环都是有厚度的封闭管。
       const k = i % RIPPLE_RINGS.length;
       const per = Math.max(1, Math.ceil(n / RIPPLE_RINGS.length));
       const a = ((Math.floor(i / RIPPLE_RINGS.length) + 0.5) / per) * TAU;
-      return rippleAt(k, a);
+      const b = i * GOLDEN * TAU;
+      return rippleTubePoint(k, a, b, RIPPLE_TUBE);
     }
     case 'binary': {
-      // 双星系统：星尘沿三维 8 字轨道流动，两片叶瓣一前一后。
-      return binaryAt(((i + 0.5) / n) * TAU);
+      // 双星系统：8 字轨道的管壁表面，两片叶瓣一前一后。
+      const t = ((i + 0.5) / n) * TAU;
+      const b = i * GOLDEN * TAU;
+      return binaryTubePoint(t, b, BINARY_TUBE);
     }
     case 'sphere':
     default:
