@@ -24,18 +24,34 @@ function innerDim(v) {
   return set && set.has(v.id) ? 0.72 : 0.16;
 }
 
-let chainCache = { key: '', ids: null };
+let chainCache = { key: '', ids: null, order: null };
+function selectionChain() {
+  if (!ui.selection) return null;
+  if (chainCache.key !== ui.selection) {
+    const ids = new Set();
+    const order = new Map();
+    pathOf(ui.selection).forEach((entity, index) => {
+      ids.add(entity.id);
+      order.set(entity.id, index);
+    });
+    chainCache = { key: ui.selection, ids, order };
+  }
+  return chainCache.ids;
+}
+/** 距选中项的层数（0 = 选中项），用于上属链标签逐级错开。 */
+function chainDistance(id) {
+  if (!ui.selection) return 0;
+  if (chainCache.key !== ui.selection) selectionChain();
+  const order = chainCache.order;
+  if (!order || !order.has(id)) return 0;
+  return order.size - 1 - order.get(id);
+}
 function outerDim(v) {
   if (ui.level !== 'sphere') return 1;
   let d = 1;
   if (ui.selection && v.id !== ui.selection) {
-    if (chainCache.key !== ui.selection) {
-      const ids = new Set();
-      for (const entity of pathOf(ui.selection)) ids.add(entity.id);
-      chainCache = { key: ui.selection, ids };
-    }
     // 上属的章节 / 课程跟着选中项一起亮，其余压暗。
-    d *= chainCache.ids.has(v.id) ? 1 : 0.3;
+    d *= selectionChain().has(v.id) ? 1 : 0.3;
   }
   const hits = ui.searchHits || [];
   if (ui.searchTerm && hits.length && !hits.includes(v.id)) d *= 0.18;
@@ -312,6 +328,7 @@ function drawLabels3D(ctx, t, visuals) {
     const hovered = isHovered(v);
     const dim = dimOf(v) * bornAge(v, t);
     if (dim < 0.04) continue;
+    const chain = selectionChain();
 
     let show = true;
     let font = 12.5;
@@ -324,28 +341,31 @@ function drawLabels3D(ctx, t, visuals) {
       }
     } else if (v.kind === 'chapter') {
       font = active ? 11.6 : 9.6;
-      // 二级模式需要看到章节名；只压掉背面的标签，保留正面的层级信息。
-      if (v.depth < 0.14 && !active && !hovered) show = false;
+      // 选中项的父级（章节）也要显示名字，这样选中深层知识点时能看清上属链。
+      if (v.depth < 0.14 && !active && !hovered && !(chain && chain.has(v.id))) show = false;
     } else if (v.kind === 'point') {
       font = active ? 10.2 : 8.8;
-      // 三级知识点数量多，只给前台且靠近屏幕中心的节点显示名字，避免刷屏。
-      show = active || hovered || (v.depth > 0.72 && cam.scale > 1.05);
+      // 三级知识点数量多，只给前台且靠近屏幕中心的节点显示名字，避免刷屏；
+      // 但选中项的祖先知识点必须显示，否则“点亮到课程”看不出中间这一级。
+      show = active || hovered || (chain && chain.has(v.id)) || (v.depth > 0.72 && cam.scale > 1.05);
     } else {
       font = active ? 14.6 : 12.8;
-      // 背面的标签降低存在感，但不消失，保留球体的纵深
-      if (v.depth < 0.18 && !active && !hovered) show = false;
+      // 背面的标签降低存在感，但不消失，保留球体的纵深；选中链上的课程例外。
+      if (v.depth < 0.18 && !active && !hovered && !(chain && chain.has(v.id))) show = false;
     }
     if (!show) continue;
 
     const p = screenPos(v);
     if (p.x < -80 || p.y < -80 || p.x > view.w + 80 || p.y > view.h + 80) continue;
     const rad = radiusOf(v);
-    const ly = p.y + rad + (ui.level === 'inner' ? 10 : 11.5);
-    const alpha = clamp(
+    let ly = p.y + rad + (ui.level === 'inner' ? 10 : 11.5);
+    if (!active && chain && chain.has(v.id)) ly -= chainDistance(v.id) * (font + 8);
+    let alpha = clamp(
       dim * (v.kind === 'chapter' ? 0.34 + v.depth * 0.58 : 0.55 + v.depth * 0.55),
       0.06,
       1
     );
+    if (chain && chain.has(v.id) && !active) alpha = Math.max(alpha, 0.9);
     const text =
       v.kind === 'chapter' && !active && v.label.length > 18
         ? `${v.label.slice(0, 17)}…`

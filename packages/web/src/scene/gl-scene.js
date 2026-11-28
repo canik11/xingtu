@@ -80,14 +80,26 @@ function innerDim(v) {
 }
 
 /** 球面层选中节点的上属链（课程 → 章节 → 知识点），缓存到 selection 变化为止。 */
-let sphereChainCache = { key: '', ids: null };
+let sphereChainCache = { key: '', ids: null, order: null };
 function sphereSelectionChain() {
   if (!ui.selection) return null;
   if (sphereChainCache.key === ui.selection) return sphereChainCache.ids;
   const ids = new Set();
-  for (const entity of pathOf(ui.selection)) ids.add(entity.id);
-  sphereChainCache = { key: ui.selection, ids };
+  const order = new Map();
+  pathOf(ui.selection).forEach((entity, index) => {
+    ids.add(entity.id);
+    order.set(entity.id, index);
+  });
+  sphereChainCache = { key: ui.selection, ids, order };
   return ids;
+}
+/** 上属链里某节点距选中的层数（0 = 选中项本身），用于把整条链的标签上下错开。 */
+function sphereChainDistance(id) {
+  if (!ui.selection) return 0;
+  if (sphereChainCache.key !== ui.selection) sphereSelectionChain();
+  const order = sphereChainCache.order;
+  if (!order || !order.has(id)) return 0;
+  return order.size - 1 - order.get(id);
 }
 
 function outerDim(v) {
@@ -891,6 +903,7 @@ class WebGLScene {
 
   draw3DLabel(v, p, rad, dim, selected, t, placed = null) {
     if (dim < 0.04) return;
+    const chain = sphereSelectionChain();
     let show = true;
     let size = 12.5;
     if (ui.level === 'inner') {
@@ -902,13 +915,15 @@ class WebGLScene {
       }
     } else if (v.kind === 'chapter') {
       size = selected ? 11.6 : 9.6;
-      show = selected || (v.depth > 0.25 && (ui.sphereScope === 2 || cam.scale > 1.25));
+      // 选中深层知识点时，上属章节也要显示名字，才能看清“点亮到课程”的整条链。
+      show = selected || (chain && chain.has(v.id)) || (v.depth > 0.25 && (ui.sphereScope === 2 || cam.scale > 1.25));
     } else if (v.kind === 'point') {
       size = selected ? 10.2 : 8.8;
-      show = selected || (v.depth > 0.84 && cam.scale > 1.65);
+      // 父知识点同样属于上属链，选中子级时一起显示名字。
+      show = selected || (chain && chain.has(v.id)) || (v.depth > 0.84 && cam.scale > 1.65);
     } else {
       size = selected ? 14.6 : 12.8;
-      if (v.depth < 0.18 && !selected) show = false;
+      if (v.depth < 0.18 && !selected && !(chain && chain.has(v.id))) show = false;
     }
     if (!show) return;
     size *= LABEL_SCALE;
@@ -919,10 +934,16 @@ class WebGLScene {
     if (v.kind === 'point' && !selected && text.length > 14) text = `${text.slice(0, 13)}…`;
     const w = text.length * size * 0.62;
     const h = size + 4;
-    const top = p.y + rad + (ui.level === 'inner' ? 10 : 11.5);
+    // 上属链标签向上逐级错开（课程最高、章节次之、父知识点在选中项上方），避免挤成一团。
+    let chainLift = 0;
+    if (!selected && chain && chain.has(v.id)) {
+      chainLift = sphereChainDistance(v.id) * (size + 8);
+    }
+    const top = p.y + rad + (ui.level === 'inner' ? 10 : 11.5) - chainLift;
     const box = { x0: x - w / 2, x1: x + w / 2, y0: top, y1: top + h };
     if (placed) {
-      if (!selected) {
+      // 选中项与它的上属链标签优先显示，不与普通标签做避让（否则父级名字会被挤掉）。
+      if (!selected && !(chain && chain.has(v.id))) {
         for (const r of placed) {
           if (box.x0 < r.x1 && box.x1 > r.x0 && box.y0 < r.y1 && box.y1 > r.y0) return;
         }
@@ -930,8 +951,9 @@ class WebGLScene {
       placed.push(box);
     }
     const label = this.mathAwareLabel(v.id, text, size, selected || v.kind === 'center' ? '600' : '400', rgbHex(masteryRgb(v.node)), 0);
-    label.position.set(x, p.y + rad + (ui.level === 'inner' ? 10 : 11.5));
+    label.position.set(x, top);
     label.alpha = clamp(dim * (v.kind === 'chapter' ? 0.34 + v.depth * 0.58 : 0.55 + v.depth * 0.55), 0.06, 1);
+    if (chain && chain.has(v.id) && !selected) label.alpha = Math.max(label.alpha, 0.9);
   }
 
 // 新版 WebGL 局部图标签：朝外对齐，章节未展开时补一行知识点数量。

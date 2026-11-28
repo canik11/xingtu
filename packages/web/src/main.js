@@ -21,7 +21,7 @@ import { projectFocusNode, buildFocus, fitFocus, focusOrbitScreen, focusLabelSta
 import { startIntroTransition } from './scene/transition.js';
 import { mountIntro, playIntro, destroyIntro, showIntroPrompt, hideIntroPrompt } from './ui/intro.js';
 import { onQualityChange, quality, qualitySnapshot } from './quality.js';
-import { getOutline, getEntity, refreshOutline } from './outline.js';
+import { getOutline, getEntity, refreshOutline, pathOf } from './outline.js';
 import { appearanceConfig, applyAppearancePrefs, edgeIsMastered, toggleMastery } from './mastery.js';
 import { bindAddModal } from './ui/add-modal.js';
 import { bindConfirm, askConfirm } from './ui/confirm.js';
@@ -579,5 +579,5 @@ if (document.readyState === 'loading') {
 
 // 开发期调试入口：自动化截图与手动排查局部图时，直接从控制台进/出某个条目。
 if (import.meta.env.DEV) {
-  window.__dsh = { enterLocal, back, ui, buildFocus, fitFocus, focus: () => ui.focusGraph, focusLabelState, sceneVisuals, refreshOutline, scene: () => glScene, focusOrbitScreen, PETAL_RING_R, PETAL_TILT, PETAL_SPIN, projectFocusNode, worldToScreen };
+  window.__dsh = { enterLocal, back, ui, buildFocus, fitFocus, focus: () => ui.focusGraph, focusLabelState, sceneVisuals, refreshOutline, scene: () => glScene, focusOrbitScreen, PETAL_RING_R, PETAL_TILT, PETAL_SPIN, projectFocusNode, worldToScreen, pathOf };
 }
