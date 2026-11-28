@@ -6,6 +6,14 @@ import { data } from './store.js';
 import { worldToScreen } from './camera.js';
 import { getOutline, chaptersOf, pointsOf } from './outline.js';
 import { shapePoint, shapeIdlePoint } from './shapes.js';
+import {
+  quatConj,
+  quatFromAxisAngle,
+  quatMul,
+  quatNormalize,
+  quatRotate,
+  orbitQuat
+} from './rotation.js';
 
 const OUTER_R = 300;
 /** 非球形时把整棵树铺到更大的骨架半径上，形状不会缩在屏幕中央。 */
@@ -87,16 +95,30 @@ function randDir(id, salt) {
   return { x: Math.cos(theta) * r, y: z, z: Math.sin(theta) * r };
 }
 
-/** 绕 Y 轴再绕 X 轴旋转，返回透视后的世界坐标。 */
+/**
+ * 旋转 + 透视：把世界坐标转到相机坐标再投影。
+ * rot 可以是 { q: 四元数 }（星海 / 内层，可 360° 无限旋转），
+ * 也可以是 { x, y } 欧拉角（局部图仍沿用，俯仰需要限制）。
+ */
 export function projectPoint(p, rot, radius) {
-  const cy = Math.cos(rot.y);
-  const sy = Math.sin(rot.y);
-  const x1 = p.x * cy - p.z * sy;
-  const z1 = p.x * sy + p.z * cy;
-  const cx = Math.cos(rot.x);
-  const sx = Math.sin(rot.x);
-  const y1 = p.y * cx - z1 * sx;
-  const z2 = p.y * sx + z1 * cx;
+  let x1;
+  let y1;
+  let z2;
+  if (rot && rot.q) {
+    const v = quatRotate(rot.q, p);
+    x1 = v.x;
+    y1 = v.y;
+    z2 = v.z;
+  } else {
+    const cy = Math.cos(rot.y);
+    const sy = Math.sin(rot.y);
+    x1 = p.x * cy - p.z * sy;
+    const z1 = p.x * sy + p.z * cy;
+    const cx = Math.cos(rot.x);
+    const sx = Math.sin(rot.x);
+    y1 = p.y * cx - z1 * sx;
+    z2 = p.y * sx + z1 * cx;
+  }
   const persp = clamp(FOCAL / (FOCAL - z2), 0.55, 2.2);
   return {
     x: x1 * persp,
@@ -393,11 +415,10 @@ export function nodeAt3D(sx, sy) {
   return null;
 }
 
-/** 拖动旋转当前层级；方向与鼠标保持一致。 */
+/** 拖动旋转当前层级：四元数累积，任何方向都能无限转，不会卡在俯仰上限。 */
 export function rotateScene(dx, dy) {
   const rot = ui.level === 'inner' ? ui.innerRot : ui.sphereRot;
-  rot.y -= dx * 0.0045;
-  rot.x = clamp(rot.x - dy * 0.0038, -1.25, 1.25);
+  rot.q = orbitQuat(rot.q, dx, dy);
 }
 
 /** 拖动旋转局部关系图。 */
@@ -414,18 +435,15 @@ export function rotateFocus(dx, dy) {
 export function moveSphereNode(visual, dxScreen, dyScreen) {
   if (!visual) return;
   const factor = Math.max(0.001, cam.scale * (visual.persp || 1));
-  const x1 = dxScreen / factor;
-  const y1 = dyScreen / factor;
-  const rot = ui.sphereRot;
-  const cx = Math.cos(rot.x);
-  const sx = Math.sin(rot.x);
-  const cy = Math.cos(rot.y);
-  const sy = Math.sin(rot.y);
-
-  const wy = y1 * cx;
-  const z1 = -y1 * sx;
-  const wx = x1 * cy + z1 * sy;
-  const wz = -x1 * sy + z1 * cy;
+  // 屏幕平面内的位移相当于相机空间向量，用四元数共轭转回世界坐标。
+  const dir = quatRotate(quatConj(ui.sphereRot.q), {
+    x: dxScreen / factor,
+    y: dyScreen / factor,
+    z: 0
+  });
+  const wx = dir.x;
+  const wy = dir.y;
+  const wz = dir.z;
 
   const cur = sphereOffset(visual.id);
   let nx = cur.x + wx;
@@ -531,11 +549,19 @@ export function tick(dt) {
   if (ui.orbitDrag || ui.level === 'local') return;
   if (ui.level === 'sphere') {
     if (ui.idleModes.rotate) {
-      ui.sphereRot.y += dt * 0.000042 * ui.idleSpeed;
-      ui.sphereRot.x += Math.sin(performance.now() * 0.00006) * dt * 0.0000045 * ui.idleSpeed;
+      // 四元数累积：绕世界竖直轴自转，再叠一点极轻的世界 X 轴摆动。
+      const spin = quatFromAxisAngle(0, 1, 0, dt * 0.000042 * ui.idleSpeed);
+      const sway = quatFromAxisAngle(
+        1,
+        0,
+        0,
+        Math.sin(performance.now() * 0.00006) * dt * 0.0000045 * ui.idleSpeed
+      );
+      ui.sphereRot.q = quatNormalize(quatMul(sway, quatMul(spin, ui.sphereRot.q)));
     }
   } else if (ui.level === 'inner') {
-    ui.innerRot.y += dt * 0.00003 * ui.idleSpeed;
+    const spin = quatFromAxisAngle(0, 1, 0, dt * 0.00003 * ui.idleSpeed);
+    ui.innerRot.q = quatNormalize(quatMul(spin, ui.innerRot.q));
   }
 }
 

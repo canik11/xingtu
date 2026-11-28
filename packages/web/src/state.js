@@ -1,5 +1,6 @@
 // 应用级可变状态。集中放在这里，避免各模块互相 import 造成环。
 import { PANEL_WIDTH } from '@starmap/core';
+import { quatFromEuler } from './rotation.js';
 
 /** 相机：世界坐标 → 屏幕坐标。 */
 export const cam = {
@@ -50,9 +51,9 @@ export const ui = {
   /** 局部 3D 关系图的临时图（章节 / 知识点）。 */
   focusGraph: null,
 
-  /* 3D 视角旋转（弧度）与拖拽态。 */
-  sphereRot: { x: -0.18, y: 0.35 },
-  innerRot: { x: -0.12, y: 0.3 },
+  /* 3D 视角旋转：四元数累积（可无限旋转，不再受俯仰 clamp 限制）。 */
+  sphereRot: { q: quatFromEuler(-0.18, 0.35) },
+  innerRot: { q: quatFromEuler(-0.12, 0.3) },
   focusRot: { x: -0.18, y: 0 },
   sphereOffsets: new Map(),
   orbitDrag: null,
