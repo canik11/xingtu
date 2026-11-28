@@ -30,8 +30,8 @@ const LABEL_SCALE = 0.85;
 const MATH_RENDER_SIZE = 16;
 
 /** 形状骨架星尘的数量与变形时长（毫秒）。球形只点亮 SPHERE_DUST 个，其余给体积形状。*/
-const DUST_COUNT = 1100;
-const SPHERE_DUST = 720;
+const DUST_COUNT = 550;
+const SPHERE_DUST = 360;
 const DUST_DUR = 1350;
 
 const rgbHex = (rgb) => (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];

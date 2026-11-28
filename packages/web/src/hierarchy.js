@@ -5,7 +5,7 @@ import { cam, ui } from './state.js';
 import { data } from './store.js';
 import { worldToScreen } from './camera.js';
 import { getOutline, chaptersOf, pointsOf } from './outline.js';
-import { shapePoint, shapeVolumePoint, shapeIdlePoint } from './shapes.js';
+import { shapePoint, shapeIdlePoint } from './shapes.js';
 
 const OUTER_R = 300;
 /** 非球形时把整棵树铺到更大的骨架半径上，形状不会缩在屏幕中央。 */
@@ -109,18 +109,15 @@ export function projectPoint(p, rot, radius) {
 
 /**
  * 外层每个课程节点的锚点。
- * 球形用球面采样；其它形状在体积内分层采样——课程锚点铺满整个形状内部，
- * 章节 / 知识点再围着各自的课程长成星云，完全展开也成一片立体星海。
+ * 所有形状都按“几何外壳”均匀采样：课程节点落在形状的轮廓 / 表面上，
+ * 一眼就能看出是什么形状；章节 / 知识点再围着各自的课程长成星云。
  */
 function courseBases() {
   const list = getOutline().courses;
   const n = list.length;
-  const isSphere = ui.shape === 'sphere';
   return list.map((course, i) => {
-    const unit = isSphere
-      ? shapePoint(ui.shape, i, n)
-      : shapeVolumePoint(ui.shape, i, n, true);
-    const rad = isSphere ? OUTER_R : SHAPE_OUTER;
+    const unit = shapePoint(ui.shape, i, n);
+    const rad = ui.shape === 'sphere' ? OUTER_R : SHAPE_OUTER;
     const drag = sphereOffset(course.id);
     return {
       course,
