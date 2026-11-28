@@ -149,7 +149,6 @@ function drawEdges3D(ctx, t, edges) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const activeSel = ui.level === 'inner' ? ui.innerSelection : ui.selection;
-  const focus = ui.level === 'sphere' ? sphereFocus() : null;
   const labels = [];
   // 心跳光脉冲：连线跟着整片星海一起亮一点。
   const beat = 1 + (ui.idlePulse || 0) * 0.12;
@@ -159,11 +158,12 @@ function drawEdges3D(ctx, t, edges) {
     const pa = screenPos(e.pa);
     const pb = screenPos(e.pb);
     if (!visible(a => a, pa, pb)) continue;
-    // 课程关系线只要有一端属于选中项的课程就亮，选中知识点也能看见整门课的对外关系。
+    // 课程关系线只在选中课程本身时点亮；选中章节/知识点时只沿层级链亮到课程节点。
+    const chain = e.kind === 'top' ? null : selectionChain();
     const active = !!activeSel && (
       e.kind === 'top'
-        ? focus && (focus.course.has(e.a) || focus.course.has(e.b))
-        : e.a === activeSel || e.b === activeSel
+        ? e.a === activeSel || e.b === activeSel
+        : (e.a === activeSel || e.b === activeSel) || (chain && chain.has(e.a) && chain.has(e.b))
     );
     const front = clamp((e.pa.depth + e.pb.depth) * 0.5, 0, 1);
     let alpha = (0.2 + front * 0.14) * (0.7 + front * 0.3);
@@ -173,7 +173,7 @@ function drawEdges3D(ctx, t, edges) {
     if (e.kind === 'topic') alpha *= 1.18;
     if (activeSel) {
       if (active) alpha = Math.max(alpha, 0.92);
-      else alpha *= 0.1;
+      else alpha *= e.kind === 'top' ? 0.1 : 0.5;
     }
     if (ui.searchTerm && ui.level === 'sphere') alpha *= 0.25;
     alpha = clamp(active ? alpha : alpha * style.edgeBrightness, 0, active ? 1 : 0.66) * beat;
@@ -181,19 +181,23 @@ function drawEdges3D(ctx, t, edges) {
     const edgeRgb = goldEdge ? edgeMasteredRgb(e.pa.node, e.pb.node) : edgeDefaultRgb(e.pa.node, e.pb.node);
     const edgeColor = active ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb;
 
+    // 课程之间的关系线用虚线，和课程内部的层级实线区分开。
+    ctx.save();
+    if (e.kind === 'top') ctx.setLineDash([9, 7]);
     ctx.strokeStyle = rgba(edgeColor, goldEdge ? Math.min(0.34, alpha * 0.24) : active ? 0.26 : alpha * 0.16);
-    ctx.lineWidth = active ? 9 : 5.2;
+    ctx.lineWidth = 5.2;
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);
     ctx.lineTo(pb.x, pb.y);
     ctx.stroke();
 
     ctx.strokeStyle = rgba(edgeColor, goldEdge ? Math.min(0.86, alpha * 1.08) : Math.min(1, alpha));
-    ctx.lineWidth = active ? 1.5 : 0.95;
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y);
     ctx.lineTo(pb.x, pb.y);
     ctx.stroke();
+    ctx.restore();
 
     if (active || (e.kind === 'inner-root' && front > 0.35)) {
       const seed = hashStr(e.a + e.b) % 1000;

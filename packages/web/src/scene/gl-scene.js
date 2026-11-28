@@ -595,11 +595,12 @@ class WebGLScene {
       const pb = positions.get(e.pb.id);
       if (!pa || !pb) continue;
       if (!this.onScreen(pa, 100) && !this.onScreen(pb, 100)) continue;
-      // 课程关系线（top）只要有一端属于选中项的课程就亮，这样选中知识点也能看见整门课的对外关系。
+      // 课程关系线只在选中课程本身时点亮；选中章节/知识点时只沿层级链亮到课程节点。
+      const chain = sphereSelectionChain();
       const isActive = !!(active && (
         e.kind === 'top'
-          ? sphereFocus && (sphereFocus.course.has(e.a) || sphereFocus.course.has(e.b))
-          : e.a === active || e.b === active
+          ? e.a === active || e.b === active
+          : (e.a === active || e.b === active) || (chain && chain.has(e.a) && chain.has(e.b))
       ));
       const front = clamp((e.pa.depth + e.pb.depth) * 0.5, 0, 1);
       let alpha = (0.2 + front * 0.14) * (0.7 + front * 0.3);
@@ -609,10 +610,11 @@ class WebGLScene {
       if (e.kind === 'topic') alpha *= 1.18;
       if (active) {
         if (isActive) {
-          // 选中项的关系线要明显发亮，不能被全局亮度再次压回去。
+          // 只提亮颜色与透明度，不加粗。
           alpha = Math.max(alpha, 0.92);
         } else {
-          alpha *= 0.1;
+          // 层级线保持一点存在感，别让整片层级网在选中时消失。
+          alpha *= e.kind === 'top' ? 0.1 : 0.5;
         }
       }
       alpha = isActive ? clamp(alpha, 0, 1) : clamp(alpha * style.edgeBrightness, 0, 0.66);
@@ -621,18 +623,18 @@ class WebGLScene {
       const color = rgbHex(isActive ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb);
       // 心跳时关系光丝跟着亮一点，让“整片星海亮一下”也扫到连线。
       const beat = 1 + (ui.idlePulse || 0) * 0.12;
-      const glowWidth = isActive ? 9 : 5.2;
-      const mainWidth = isActive ? 1.5 : 0.95;
-      this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
-        width: glowWidth,
-        color,
-        alpha: Math.min(1, (gold ? Math.min(0.3, alpha * 0.24) : isActive ? 0.26 : alpha * 0.16) * beat)
-      });
-      this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({
-        width: mainWidth,
-        color,
-        alpha: Math.min(1, (gold ? Math.min(0.8, alpha * 1.08) : alpha) * beat)
-      });
+      const glowWidth = 5.2;
+      const mainWidth = 0.95;
+      const glowAlpha = Math.min(1, (gold ? Math.min(0.3, alpha * 0.24) : isActive ? 0.26 : alpha * 0.16) * beat);
+      const mainAlpha = Math.min(1, (gold ? Math.min(0.8, alpha * 1.08) : alpha) * beat);
+      if (e.kind === 'top') {
+        // 课程之间的关系线用虚线，和课程内部的层级实线区分开。
+        strokeDashed(this.edgeGlow, pa.x, pa.y, pb.x, pb.y, glowWidth, color, glowAlpha);
+        strokeDashed(this.edgeMain, pa.x, pa.y, pb.x, pb.y, mainWidth, color, mainAlpha);
+      } else {
+        this.edgeGlow.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({ width: glowWidth, color, alpha: glowAlpha });
+        this.edgeMain.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y).stroke({ width: mainWidth, color, alpha: mainAlpha });
+      }
       if (isActive) {
         pulseInfos.push({ pa, pb, color, alpha, gold });
       }
@@ -775,8 +777,8 @@ class WebGLScene {
       const gold = edgeIsMastered(e.pa.entity, e.pb.entity);
       const edgeRgb = gold ? edgeMasteredRgb(e.pa.entity, e.pb.entity) : edgeDefaultRgb(e.pa.entity, e.pb.entity);
       const color = rgbHex(active ? edgeRgb.map((c) => Math.min(255, c + 60)) : edgeRgb);
-      const glowWidth = petalNode ? 6 : active ? 9 : 5.2;
-      const mainWidth = active ? 1.5 : 0.95;
+      const glowWidth = petalNode ? 6 : 5.2;
+      const mainWidth = 0.95;
       const glowAlpha = Math.min(1, gold ? Math.min(0.3, alpha * 0.24) : active ? 0.26 : alpha * 0.16);
       const mainAlpha = Math.min(1, gold ? Math.min(0.8, alpha * 1.08) : alpha);
       if (externalEdge) {
