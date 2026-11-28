@@ -23,7 +23,7 @@ import { el, esc } from '../lib/dom.js';
 import { ui } from '../state.js';
 import { data, index, reindex, saveNow, scheduleSave } from '../store.js';
 import { toast } from './feedback.js';
-import { chaptersOf, getEntity, getOutline, pathOf, pointsOf, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
+import { getEntity, getOutline, pathOf, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
 import { rebuildFocus } from '../focus.js';
 import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
@@ -362,36 +362,42 @@ function courseLabel(entity) {
   return entity.name;
 }
 
-/** 目标选择：课程 → 章节 → 知识点的树，展开后点一下即可选中。 */
+/** 树里的一层：先画自己，再把子级缩进一层，保留任意深的层级。 */
+function relChildrenHtml(entity, excludeId) {
+  const kids = (entity.children || []).map((id) => getEntity(id)).filter(Boolean);
+  const parts = [];
+  for (const kid of kids) {
+    const children = relChildrenHtml(kid, excludeId);
+    const isSelf = kid.id === excludeId;
+    const row = `<div class="doc-rel-node">
+      ${
+        children
+          ? '<button class="doc-rel-toggle" type="button" data-rel-toggle aria-label="展开">▸</button>'
+          : '<span class="doc-rel-toggle is-empty"></span>'
+      }
+      ${
+        isSelf
+          ? `<span class="doc-rel-caption is-muted">${esc(kid.name || '未命名')}（当前条目）</span>`
+          : `<button class="doc-rel-pick" type="button" data-target="${esc(kid.id)}">${esc(kid.name || '未命名')}</button>`
+      }
+    </div>`;
+    parts.push(row);
+    if (children) parts.push(`<div class="doc-rel-children" hidden>${children}</div>`);
+  }
+  return parts.join('');
+}
+
+/** 目标选择：课程 → 章节 → 知识点逐层展开，点条目名即选中。 */
 function relTreeHtml(entity) {
   const parts = [];
   for (const course of getOutline().courses || []) {
-    const chapterNodes = chaptersOf(course.id)
-      .map((chapter) => {
-        const points = pointsOf(chapter.id)
-          .filter((point) => point.id !== entity.id)
-          .map(
-            (point) =>
-              `<button class="doc-rel-leaf" type="button" data-target="${esc(point.id)}">${esc(point.name)}</button>`
-          )
-          .join('');
-        const chapterLeaf =
-          chapter.id === entity.id
-            ? ''
-            : `<button class="doc-rel-leaf" type="button" data-target="${esc(chapter.id)}">◉ 连接整章</button>`;
-        if (!chapterLeaf && !points) return '';
-        return `<details class="doc-rel-branch">
-          <summary>${esc(chapter.name)}</summary>
-          <div class="doc-rel-leaves">${chapterLeaf}${points}</div>
-        </details>`;
-      })
-      .filter(Boolean)
-      .join('');
-    if (!chapterNodes) continue;
-    parts.push(`<details class="doc-rel-branch doc-rel-course">
-      <summary>${esc(course.name)}</summary>
-      ${chapterNodes}
-    </details>`);
+    const children = relChildrenHtml(course, entity.id);
+    if (!children) continue;
+    parts.push(`<div class="doc-rel-node is-course">
+      <button class="doc-rel-toggle" type="button" data-rel-toggle aria-label="展开">▸</button>
+      <span class="doc-rel-caption">${esc(course.name)}</span>
+    </div>
+    <div class="doc-rel-children" hidden>${children}</div>`);
   }
   return parts.join('') || '<div class="doc-rel-empty">还没有可连的条目</div>';
 }
@@ -411,7 +417,7 @@ function openTopicPop(blockId) {
   pop.setAttribute('aria-label', '跨层级关系');
   pop.innerHTML = `
     <div class="doc-pop-head">跨层级关系</div>
-    <p class="doc-pop-note">「${esc(entity.name)}」和其他章节、知识点之间的连线。</p>
+    <p class="doc-pop-note">「${esc(entity.name)}」和其他章节、知识点之间的连线。点课程名展开，点章节名连接整章，点知识点名连接该条目。</p>
     <div class="doc-pop-rels">${
       edges.length
         ? edges
@@ -447,15 +453,26 @@ function openTopicPop(blockId) {
   const tree = pop.querySelector('.doc-rel-tree');
   if (tree) {
     tree.addEventListener('click', (event) => {
-      const leaf = event.target.closest('.doc-rel-leaf');
-      if (!leaf) return;
+      const toggle = event.target.closest('[data-rel-toggle]');
+      if (toggle) {
+        const box = toggle.closest('.doc-rel-node')?.nextElementSibling;
+        if (box && box.classList.contains('doc-rel-children')) {
+          box.hidden = !box.hidden;
+          toggle.classList.toggle('is-open', !box.hidden);
+        }
+        return;
+      }
+      const pick = event.target.closest('.doc-rel-pick');
+      if (!pick) return;
       event.preventDefault();
-      tree.querySelectorAll('.doc-rel-leaf.is-picked').forEach((node) => node.classList.remove('is-picked'));
-      leaf.classList.add('is-picked');
-      pop.querySelector('.doc-rel-target').value = leaf.dataset.target;
+      tree.querySelectorAll('.doc-rel-pick.is-picked').forEach((node) => node.classList.remove('is-picked'));
+      pick.classList.add('is-picked');
+      pop.querySelector('.doc-rel-target').value = pick.dataset.target;
+      const path = pathOf(pick.dataset.target);
       const picked = pop.querySelector('.doc-rel-picked');
-      const name = (leaf.textContent || '').replace('◉ ', '').trim();
-      if (picked) picked.textContent = `已选：${name}`;
+      if (picked) {
+        picked.textContent = `已选：${path.length ? path.map((item) => item.name).join(' · ') : pick.textContent}`;
+      }
     });
   }
   pop.querySelector('[data-topic-cancel]').addEventListener('click', closeTopicPop);
