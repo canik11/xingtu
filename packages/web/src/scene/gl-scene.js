@@ -576,6 +576,7 @@ class WebGLScene {
     this.usedNodes.clear();
     const age = ui.level === 'inner' && innerGraph ? bornAge(born, t) : 1;
     const labelNodes = [];
+    let ringDrawn = false;
     for (const v of ordered) {
       const p = positions.get(v.id);
       if (!p || !this.onScreen(p, 70)) continue;
@@ -590,7 +591,10 @@ class WebGLScene {
       const rgb = masteryRgb(v.node);
       this.drawNode(v.id, p.x, p.y, rad, v.depth, dim, isActive, isHovered, rgb, 1, v.kind === 'point', lowDetail, t, style.nodeBrightness, 1, style.nodeStarSize);
       labelNodes.push({ v, p, rad, dim, selected: isActive || isHovered });
-      if (isActive) this.drawRings(p.x, p.y, rad, rgb, true, t);
+      if (isActive) {
+        this.drawRings(p.x, p.y, rad, rgb, true, t);
+        ringDrawn = true;
+      }
     }
     labelNodes.sort((a, b) => {
       const rank = (item) =>
@@ -611,7 +615,7 @@ class WebGLScene {
       this.draw3DLabel(item.v, item.p, item.rad, item.dim, item.selected, t, labelRects);
     }
     this.clearUnused();
-    if (!visuals.some((v) => v.id === (ui.level === 'inner' ? ui.innerSelection : ui.selection))) {
+    if (!ringDrawn) {
       this.drawRings(0, 0, 0, [255, 255, 255], false, t);
     }
   }
@@ -725,6 +729,7 @@ class WebGLScene {
     const ordered = graph.nodes.slice().sort((a, b) => (depths.get(a.id) || 0) - (depths.get(b.id) || 0));
     this.usedNodes.clear();
     const placed = [];
+    let ringDrawn = false;
     for (const n of ordered) {
       if (n.show === false) continue;
       const p = positions.get(n.id);
@@ -749,7 +754,10 @@ class WebGLScene {
       if (showLabelFor(n)) {
         this.drawLocalLabel(graph, n, p, rad, depth, dim, selected, external, placed, t);
       }
-      if (n.id === ui.selection) this.drawRings(p.x, p.y, rad, rgb, true, t, compact);
+      if (n.id === ui.selection) {
+        this.drawRings(p.x, p.y, rad, rgb, true, t, compact);
+        ringDrawn = true;
+      }
     }
     // 关系标签和星海一致：沿线方向旋转、0.78 透明度，统一压在线段中点。
     // 外环的跨块关系也一样 —— 不要再贴到外环课程名字旁边，那里留给课程名。
@@ -788,7 +796,9 @@ class WebGLScene {
       label.alpha = external ? 0.7 : 0.78;
       placed.push(boxAt());
     }
-    if (!ui.selection) this.drawRings(0, 0, 0, [255, 255, 255], false, t);
+    // 选中的节点若这一帧被跳过（移出屏幕、未展开、被 show=false 隐藏），
+    // 环必须一起收起来，否则它会停在上一帧的位置，看起来像卡在原地。
+    if (!ringDrawn) this.drawRings(0, 0, 0, [255, 255, 255], false, t);
     this.clearUnused();
   }
 
