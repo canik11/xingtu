@@ -23,7 +23,7 @@ import { el, esc } from '../lib/dom.js';
 import { ui } from '../state.js';
 import { data, index, reindex, saveNow, scheduleSave } from '../store.js';
 import { toast } from './feedback.js';
-import { getEntity, getOutline, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
+import { chaptersOf, getEntity, getOutline, pointsOf, refreshOutline, topicEdgesFor, topicKey } from '../outline.js';
 import { rebuildFocus } from '../focus.js';
 import { toggleMastery, blockMasteryRatio, isLeafBlock } from '../mastery.js';
 import { enterLocal } from '../navigation.js';
@@ -361,6 +361,21 @@ function courseLabel(entity) {
   return course ? `${course.name} · ${entity.name}` : entity.name;
 }
 
+/** 第二级下拉：只列该课程内的章节与知识点，按章节分组，避免跨课程平铺大列表。 */
+function relTargetOptions(courseId, excludeId) {
+  const parts = [];
+  for (const chapter of chaptersOf(courseId)) {
+    const chapterOption = chapter.id === excludeId ? '' : `<option value="${esc(chapter.id)}">◉ 连接整章</option>`;
+    const pointOptions = pointsOf(chapter.id)
+      .filter((point) => point.id !== excludeId)
+      .map((point) => `<option value="${esc(point.id)}">· ${esc(point.name)}</option>`)
+      .join('');
+    if (!chapterOption && !pointOptions) continue;
+    parts.push(`<optgroup label="${esc(chapter.name)}">${chapterOption}${pointOptions}</optgroup>`);
+  }
+  return parts.join('') || '<option value="" disabled>这门课程还没有可连的条目</option>';
+}
+
 // 章节/知识点行上的「⌁」：编辑它与别的章节、知识点之间的跨层级关系。
 function openTopicPop(blockId) {
   const entity = getEntity(`h:${blockId}`);
@@ -370,9 +385,12 @@ function openTopicPop(blockId) {
   closeNodePop();
   closeTopicPop();
   const edges = topicEdgesFor(entity.id) || [];
-  const options = getOutline()
-    .all.filter((item) => item.level >= 2 && item.id !== entity.id)
-    .map((item) => `<option value="${esc(item.id)}">${esc(courseLabel(item))}</option>`)
+  const courses = getOutline().courses || [];
+  const courseOptions = courses
+    .map(
+      (course) =>
+        `<option value="${esc(course.id)}"${course.id === entity.courseId ? ' selected' : ''}>${esc(course.name)}</option>`
+    )
     .join('');
   const pop = document.createElement('div');
   pop.className = 'doc-node-pop is-wide';
@@ -397,8 +415,12 @@ function openTopicPop(blockId) {
         : '<div class="doc-rel-empty">还没有跨层级关系</div>'
     }</div>
     <label class="doc-pop-field">
+      <span>课程</span>
+      <select class="doc-rel-course">${courseOptions}</select>
+    </label>
+    <label class="doc-pop-field">
       <span>连到</span>
-      <select class="doc-rel-target">${options}</select>
+      <select class="doc-rel-target">${relTargetOptions(entity.courseId, entity.id)}</select>
     </label>
     <label class="doc-pop-field">
       <span>说明</span>
@@ -411,6 +433,13 @@ function openTopicPop(blockId) {
   el.docLayer.appendChild(pop);
   topicPop = pop;
   positionNodePop(pop, row);
+  const courseSelect = pop.querySelector('.doc-rel-course');
+  const targetSelect = pop.querySelector('.doc-rel-target');
+  if (courseSelect && targetSelect) {
+    courseSelect.addEventListener('change', () => {
+      targetSelect.innerHTML = relTargetOptions(courseSelect.value, entity.id);
+    });
+  }
   pop.querySelector('[data-topic-cancel]').addEventListener('click', closeTopicPop);
   pop.querySelector('[data-topic-add]').addEventListener('click', () => addTopicRel(entity.id, pop));
   pop.addEventListener('click', (event) => {
