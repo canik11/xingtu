@@ -37,6 +37,8 @@ import { saveNodeData, deleteSelected } from '../actions.js';
 import { selectNode } from './dock.js';
 
 const NOTE_LIMIT = 2000;
+// 分类下拉里的特殊项：选中它就打开分类管理，不再单独放「管理」按钮。
+const MANAGE_TAG = '＋ 管理分类…';
 let isOpen = false;
 let dragState = null;
 let dropTarget = null;
@@ -541,8 +543,11 @@ function openNodePop(nodeId) {
     <div class="doc-pop-field">
       <span>分类</span>
       <div class="doc-pop-tag-row">
-        <input class="doc-pop-tag" type="text" maxlength="16" list="catOptions" value="${esc(currentTag)}" placeholder="输入或选择分类，留空＝未分类">
-        <button class="doc-pop-tag-manage" type="button" data-pop-tags title="管理分类">管理</button>
+        <input class="doc-pop-tag" type="text" maxlength="16" list="popCatOptions" value="${esc(currentTag)}" placeholder="输入或选择分类，留空＝未分类">
+        <datalist id="popCatOptions">
+          ${(data.categories || []).map((category) => `<option value="${esc(category.name)}"></option>`).join('')}
+          <option value="${esc(MANAGE_TAG)}"></option>
+        </datalist>
       </div>
     </div>
     <label class="doc-pop-field">
@@ -599,7 +604,17 @@ function openNodePop(nodeId) {
       }
     });
   });
-  pop.querySelector('[data-pop-tags]').addEventListener('click', () => toggleTagManager(nodeId, head));
+  const tagField = pop.querySelector('.doc-pop-tag');
+  let lastTag = currentTag;
+  tagField.addEventListener('input', () => {
+    if (tagField.value !== MANAGE_TAG) {
+      lastTag = tagField.value;
+      return;
+    }
+    tagField.value = lastTag;
+    toggleTagManager(nodeId, head);
+    pop.querySelector('.doc-tag-new')?.focus();
+  });
   pop.addEventListener('click', (event) => onTagManagerClick(event, nodeId, head));
   pop.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;

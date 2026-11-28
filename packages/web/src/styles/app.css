@@ -1521,21 +1521,6 @@ body.doc-open .modal-layer { z-index: 90; }
   align-items: center;
 }
 .doc-pop-tag-row input { flex: 1; min-width: 0; }
-.doc-pop-tag-manage {
-  flex: none;
-  padding: 5px 9px;
-  border: 1px solid rgba(160, 200, 255, .22);
-  border-radius: 7px;
-  background: rgba(120, 160, 220, .08);
-  color: #b9d4f5;
-  font-size: 10.5px;
-  transition: .2s;
-}
-.doc-pop-tag-manage:hover {
-  border-color: rgba(190, 220, 255, .45);
-  background: rgba(160, 200, 255, .16);
-  color: #eef7ff;
-}
 /* 标签管理区：列出全部标签，可改名、删除、新建。 */
 .doc-pop-tags {
   margin: -2px 0 10px;
