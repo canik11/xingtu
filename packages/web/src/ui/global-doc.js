@@ -37,8 +37,6 @@ import { saveNodeData, deleteSelected } from '../actions.js';
 import { selectNode } from './dock.js';
 
 const NOTE_LIMIT = 2000;
-// 分类下拉里的特殊项：选中它就打开分类管理，不再单独放「管理」按钮。
-const MANAGE_TAG = '＋ 管理分类…';
 let isOpen = false;
 let dragState = null;
 let dropTarget = null;
@@ -543,12 +541,10 @@ function openNodePop(nodeId) {
     <div class="doc-pop-field">
       <span>分类</span>
       <div class="doc-pop-tag-row">
-        <input class="doc-pop-tag" type="text" maxlength="16" list="popCatOptions" value="${esc(currentTag)}" placeholder="输入或选择分类，留空＝未分类">
-        <datalist id="popCatOptions">
-          ${(data.categories || []).map((category) => `<option value="${esc(category.name)}"></option>`).join('')}
-          <option value="${esc(MANAGE_TAG)}"></option>
-        </datalist>
+        <input class="doc-pop-tag" type="text" maxlength="16" value="${esc(currentTag)}" placeholder="输入或选择分类，留空＝未分类">
+        <button class="doc-pop-tag-toggle" type="button" data-pop-tags title="分类管理" aria-label="展开分类管理">▾</button>
       </div>
+      <div class="doc-pop-tags" hidden></div>
     </div>
     <label class="doc-pop-field">
       <span>简介</span>
@@ -559,7 +555,6 @@ function openNodePop(nodeId) {
       <div class="doc-pop-rels"></div>
       <button class="doc-pop-addrel" type="button" data-pop-addrel>＋ 关联课程</button>
     </div>
-    <div class="doc-pop-tags" hidden></div>
     <div class="doc-pop-actions">
       <button class="doc-pop-danger" type="button" data-pop-delete>删除课程</button>
       <button class="doc-pop-cancel" type="button" data-pop-cancel>取消</button>
@@ -604,17 +599,7 @@ function openNodePop(nodeId) {
       }
     });
   });
-  const tagField = pop.querySelector('.doc-pop-tag');
-  let lastTag = currentTag;
-  tagField.addEventListener('input', () => {
-    if (tagField.value !== MANAGE_TAG) {
-      lastTag = tagField.value;
-      return;
-    }
-    tagField.value = lastTag;
-    toggleTagManager(nodeId, head);
-    pop.querySelector('.doc-tag-new')?.focus();
-  });
+  pop.querySelector('[data-pop-tags]').addEventListener('click', () => toggleTagManager(nodeId, head));
   pop.addEventListener('click', (event) => onTagManagerClick(event, nodeId, head));
   pop.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
