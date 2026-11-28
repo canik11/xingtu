@@ -30,7 +30,7 @@ const LABEL_SCALE = 0.85;
 const MATH_RENDER_SIZE = 16;
 
 /** 形状骨架星尘的数量与变形时长（毫秒）。球形只点亮 SPHERE_DUST 个，其余给体积形状。*/
-const DUST_COUNT = 1600;
+const DUST_COUNT = 1100;
 const SPHERE_DUST = 720;
 const DUST_DUR = 1350;
 
@@ -1208,8 +1208,11 @@ class WebGLScene {
     if (shape !== this.dustShape || !this.dustTarget) {
       this.dustFrom = this.dustShape ? new Float32Array(this.dustWorld) : null;
       this.dustTarget = new Float32Array(DUST_COUNT * 3);
+      // 球形按 720 个点生成，整球覆盖均匀；其他形状用满 DUST_COUNT。
+      const n = shape === 'sphere' ? SPHERE_DUST : DUST_COUNT;
       for (let i = 0; i < DUST_COUNT; i++) {
-        const p = shapeVolumePoint(shape, i, DUST_COUNT);
+        if (i >= n) continue;
+        const p = shapeVolumePoint(shape, i, n);
         const k = i * 3;
         this.dustTarget[k] = p.x * R;
         this.dustTarget[k + 1] = p.y * R;
@@ -1225,14 +1228,13 @@ class WebGLScene {
     const breath = ui.idleBreath || 1;
     const gain = modeGlow();
     const rot = ui.sphereRot;
-    // 球形保持原来的干净球面，只留一层很淡的星尘；其他形状才把整块体积点亮。
-    const shapeDim = shape === 'sphere' ? 0.45 : 0.8;
-    // 球形保留原来那层很淡的星尘；体积形状才把星点调亮调大，铺满空间。
-    const dustAlpha = shape === 'sphere' ? 0.16 : 0.26;
-    const dustAlphaDepth = shape === 'sphere' ? 0.36 : 0.55;
-    const dustScale = shape === 'sphere' ? 0.055 : 0.078;
-    const dustScaleDepth = shape === 'sphere' ? 0.075 : 0.1;
-    // 体积形状用更多星点铺满空间，球形仍只点亮前 SPHERE_DUST 个，球面不会变糊。
+    // 星点沿形状结构铺成光带，不再铺满整个体积：点少一点、淡一点，几何轮廓才清楚。
+    const shapeDim = shape === 'sphere' ? 0.45 : 0.66;
+    const dustAlpha = shape === 'sphere' ? 0.16 : 0.2;
+    const dustAlphaDepth = shape === 'sphere' ? 0.36 : 0.45;
+    const dustScale = shape === 'sphere' ? 0.055 : 0.07;
+    const dustScaleDepth = shape === 'sphere' ? 0.075 : 0.09;
+    // 体积形状用全部星点，球形仍只点亮前 SPHERE_DUST 个，球面不会变糊。
     const active = shape === 'sphere' ? SPHERE_DUST : DUST_COUNT;
     // 点云在球心附近投影最密，容易糊成一团白光：靠中心的位置压暗一些。
     const center = worldToScreen(0, 0);

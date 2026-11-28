@@ -181,51 +181,31 @@ export function shapeVolumePoint(shape, i, count, anchor = false) {
   if (anchor) return anchorVolumePoint(shape, i, n);
   switch (shape) {
     case 'vortex': {
-      // 六成点落在三条旋臂的厚光带上，四成散进纺锤体内：近处有臂、深处有尘。
-      const armShare = Math.max(4, Math.round(n * 0.62));
-      if (i < armShare) {
-        const s = jitter(i, 31);
-        const arm = i % 3;
-        const dr = (jitter(i, 32) - 0.5) * 0.34;
-        const dy = (jitter(i, 33) - 0.5) * 0.24;
-        return vortexArm(s, arm, dr, dy);
-      }
-      const s = jitter(i, 34);
-      const r = Math.sqrt(jitter(i, 35)) * vortexRadius(s) * 0.94;
-      const phi = jitter(i, 36) * TAU + s * TAU * VORTEX_SPINS;
-      return tiltX(
-        { x: Math.cos(phi) * r, y: (s - 0.5) * VORTEX_HEIGHT, z: Math.sin(phi) * r },
-        VORTEX_TILT
-      );
+      // 星点全部缠在三条旋臂的厚光带上，让“三臂漩涡”一眼可辨，而不是一锅乱点。
+      const arm = i % 3;
+      const s = jitter(i, 31);
+      const ang = jitter(i, 32) * TAU;
+      const rad = Math.cbrt(jitter(i, 33)) * 0.07;
+      return vortexArm(s, arm, Math.cos(ang) * rad, Math.sin(ang) * rad * 0.8);
     }
     case 'helix': {
-      // 七成沿两条主链的厚管，三成填进圆柱内部，展开后不会只剩两条线。
-      const onChain = Math.max(4, Math.round(n * 0.7));
-      if (i < onChain) {
-        const chain = i % 2;
-        const t = jitter(i, 51);
-        const rho = Math.cbrt(jitter(i, 52)) * HELIX_TUBE;
-        const a = jitter(i, 53) * TAU;
-        const theta = t * TAU * HELIX_SPINS + chain * Math.PI;
-        return {
-          x: Math.cos(theta) * HELIX_R + Math.cos(a) * rho,
-          y: (t - 0.5) * HELIX_H + (jitter(i, 54) - 0.5) * rho * 0.8,
-          z: Math.sin(theta) * HELIX_R + Math.sin(a) * rho
-        };
-      }
-      const rr = Math.sqrt(jitter(i, 55)) * HELIX_R * 0.92;
-      const ph = jitter(i, 56) * TAU;
+      // 星点沿两条主链的厚管缠绕，双螺旋的拧法不会被内部杂点盖住。
+      const chain = i % 2;
+      const t = jitter(i, 51);
+      const rho = Math.cbrt(jitter(i, 52)) * HELIX_TUBE * 0.9;
+      const a = jitter(i, 53) * TAU;
+      const theta = t * TAU * HELIX_SPINS + chain * Math.PI;
       return {
-        x: Math.cos(ph) * rr,
-        y: (jitter(i, 57) - 0.5) * HELIX_H * 0.94,
-        z: Math.sin(ph) * rr
+        x: Math.cos(theta) * HELIX_R + Math.cos(a) * rho,
+        y: (t - 0.5) * HELIX_H + (jitter(i, 54) - 0.5) * rho * 0.8,
+        z: Math.sin(theta) * HELIX_R + Math.sin(a) * rho
       };
     }
     case 'torus': {
-      // 星环：主环、管壁两个方向各取随机相位，再在管截面内均匀落点。
+      // 星环：星点贴着环面管壁，内侧留空，甜甜圈的“中空”就露出来了。
       const u = jitter(i, 61) * TAU;
       const v = jitter(i, 62) * TAU;
-      const rho = Math.cbrt(jitter(i, 63)) * RING_TUBE;
+      const rho = RING_TUBE * (0.9 + 0.1 * jitter(i, 63));
       const wave = Math.sin(u * 2) * 0.18;
       const cr = RING_R + rho * Math.cos(v);
       return tiltX(
@@ -234,33 +214,34 @@ export function shapeVolumePoint(shape, i, count, anchor = false) {
       );
     }
     case 'lattice': {
-      // 立方体体积内均匀取点，再往最近的晶格结点轻靠一下，保留方格感。
-      const cell = LATTICE_SIZE / 3;
-      const half = LATTICE_SIZE / 2;
-      const snap = (v) => {
-        const g = Math.min(half, Math.max(-half, Math.round(v / cell) * cell));
-        return v + (g - v) * 0.42;
-      };
+      // 星点落在十二条棱上，晶格的立方线框完整可见。
+      const seg = i % LATTICE_EDGES.length;
+      const per = Math.max(1, Math.ceil(n / LATTICE_EDGES.length));
+      const t = (Math.floor(i / LATTICE_EDGES.length) + jitter(i, 71)) / per;
+      const [ax, ay, az, bx, by, bz] = LATTICE_EDGES[seg];
       return tiltX(
         {
-          x: snap((jitter(i, 71) - 0.5) * LATTICE_SIZE),
-          y: snap((jitter(i, 72) - 0.5) * LATTICE_SIZE),
-          z: snap((jitter(i, 73) - 0.5) * LATTICE_SIZE)
+          x: (ax + (bx - ax) * t - 0.5) * LATTICE_SIZE + (jitter(i, 72) - 0.5) * 0.04,
+          y: (ay + (by - ay) * t - 0.5) * LATTICE_SIZE + (jitter(i, 73) - 0.5) * 0.04,
+          z: (az + (bz - az) * t - 0.5) * LATTICE_SIZE + (jitter(i, 74) - 0.5) * 0.04
         },
         LATTICE_TILT
       );
     }
     case 'wave': {
-      // 星波：球状波体内均匀铺满星点，高度沿波面轻轻起伏。
-      const r = Math.cbrt(jitter(i, 81)) * 1.04;
-      const cosT = 1 - 2 * jitter(i, 82);
-      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
-      const phi = jitter(i, 83) * TAU;
-      const y = cosT * r + Math.sin(phi * 3 + r * 6) * 0.07;
-      return { x: sinT * Math.cos(phi) * r, y, z: sinT * Math.sin(phi) * r };
+      // 星波：星点铺在四层波环上，一圈圈荡开的层次感不会糊成球。
+      const k = i % RIPPLE_RINGS.length;
+      const per = Math.max(1, Math.ceil(n / RIPPLE_RINGS.length));
+      const a = ((Math.floor(i / RIPPLE_RINGS.length) + jitter(i, 81)) / per) * TAU;
+      const p = rippleAt(k, a);
+      return {
+        x: p.x + (jitter(i, 82) - 0.5) * 0.05,
+        y: p.y + (jitter(i, 83) - 0.5) * 0.05,
+        z: p.z + (jitter(i, 84) - 0.5) * 0.05
+      };
     }
     case 'binary': {
-      // 双星：大部分点沿着 8 字轨道填成厚光管，少量聚在两颗主星旁。
+      // 双星：大部分点沿着 8 字轨道填成光管，少量聚在两颗主星旁。
       const starShare = Math.max(2, Math.round(n * 0.1));
       if (i < starShare) {
         const side = i % 2;
@@ -271,7 +252,7 @@ export function shapeVolumePoint(shape, i, count, anchor = false) {
       }
       const t = jitter(i, 92) * TAU;
       const p = binaryAt(t);
-      const thick = Math.cbrt(jitter(i, 93)) * 0.17;
+      const thick = Math.cbrt(jitter(i, 93)) * 0.1;
       const a = jitter(i, 94) * TAU;
       return {
         x: p.x + Math.cos(a) * thick,
