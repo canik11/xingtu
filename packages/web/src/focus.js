@@ -344,6 +344,9 @@ export function focusLabelState(graph, scale) {
   const hot = new Set();
   if (sel && graph) {
     hot.add(sel.id);
+    // 选中知识点时，把上属的章节与课程也一起点亮：沿着层级往上走，
+    // 让「这个点属于哪一章、哪门课」直接看得出来。
+    for (const ancestor of pathOf(sel.id)) hot.add(ancestor.id);
     const kids = new Map();
     for (const e of graph.edges) {
       if (e.kind !== 'hierarchy') continue;

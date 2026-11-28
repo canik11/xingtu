@@ -17,7 +17,7 @@ import { isEditing, hasEditChanges, onEditStateChange } from './ui/edit-form.js'
 import { bindPanel, updateDock, bindPanelChrome, openPanel, closePanel, selectNode } from './ui/panel.js';
 import { bindNavigation, syncNav, setPanelApi, enterSphere, applyShapeForUser, enterLocal, back } from './navigation.js';
 import { sceneVisuals, spherePuffState } from './hierarchy.js';
-import { projectFocusNode, buildFocus, fitFocus, focusOrbitScreen, PETAL_RING_R, PETAL_TILT, PETAL_SPIN } from './focus.js';
+import { projectFocusNode, buildFocus, fitFocus, focusOrbitScreen, focusLabelState, PETAL_RING_R, PETAL_TILT, PETAL_SPIN } from './focus.js';
 import { startIntroTransition } from './scene/transition.js';
 import { mountIntro, playIntro, destroyIntro, showIntroPrompt, hideIntroPrompt } from './ui/intro.js';
 import { onQualityChange, quality, qualitySnapshot } from './quality.js';
@@ -579,5 +579,5 @@ if (document.readyState === 'loading') {
 
 // 开发期调试入口：自动化截图与手动排查局部图时，直接从控制台进/出某个条目。
 if (import.meta.env.DEV) {
-  window.__dsh = { enterLocal, back, ui, buildFocus, fitFocus, focus: () => ui.focusGraph, refreshOutline, scene: () => glScene, focusOrbitScreen, PETAL_RING_R, PETAL_TILT, PETAL_SPIN, projectFocusNode, worldToScreen };
+  window.__dsh = { enterLocal, back, ui, buildFocus, fitFocus, focus: () => ui.focusGraph, focusLabelState, sceneVisuals, refreshOutline, scene: () => glScene, focusOrbitScreen, PETAL_RING_R, PETAL_TILT, PETAL_SPIN, projectFocusNode, worldToScreen };
 }

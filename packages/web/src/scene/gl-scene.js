@@ -7,6 +7,7 @@ import { outerRadius, projectPoint, sceneVisuals, sceneEdges, innerSelectionSet 
 import { shapePoint, shapeSkeleton, shapeIdlePoint } from '../shapes.js';
 import { getFocus, projectFocusNode, focusOrbitScreen, focusLabelState, focusLabelVisible, PETAL_RING_R, RING_TILT, RING_SPIN, RING_LIFT, PETAL_TILT, PETAL_SPIN, PETAL_LIFT, OUTER_TILT, OUTER_SPIN, OUTER_LIFT } from '../focus.js';
 import { appearanceConfig, edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, scaledAppearance } from '../mastery.js';
+import { pathOf } from '../outline.js';
 import { GLBackdrop } from './gl-backdrop.js';
 import { GLAmbient } from './gl-ambient.js';
 import { transitionAt, transitionPoint, coverRadius, endTransition } from './transition.js';
@@ -78,9 +79,23 @@ function innerDim(v) {
   return set && set.has(v.id) ? 0.72 : 0.16;
 }
 
+/** 球面层选中节点的上属链（课程 → 章节 → 知识点），缓存到 selection 变化为止。 */
+let sphereChainCache = { key: '', ids: null };
+function sphereSelectionChain() {
+  if (!ui.selection) return null;
+  if (sphereChainCache.key === ui.selection) return sphereChainCache.ids;
+  const ids = new Set();
+  for (const entity of pathOf(ui.selection)) ids.add(entity.id);
+  sphereChainCache = { key: ui.selection, ids };
+  return ids;
+}
+
 function outerDim(v) {
   if (ui.level !== 'sphere') return 1;
-  return ui.selection && v.id !== ui.selection ? 0.3 : 1;
+  if (!ui.selection) return 1;
+  const chain = sphereSelectionChain();
+  // 选中知识点时，所属章节和课程保持全亮，而不是只剩知识点一颗星。
+  return chain && chain.has(v.id) ? 1 : 0.3;
 }
 
 function depthDim(v) {

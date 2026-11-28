@@ -12,6 +12,7 @@ import {
 } from '../hierarchy.js';
 import { edgeDefaultRgb, edgeIsMastered, edgeMasteredRgb, masteryRgb, rgba, scaledAppearance } from '../mastery.js';
 import { drawIdleFlare } from './idle-fx.js';
+import { pathOf } from '../outline.js';
 
 const FONT =
   '"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif';
@@ -23,10 +24,19 @@ function innerDim(v) {
   return set && set.has(v.id) ? 0.72 : 0.16;
 }
 
+let chainCache = { key: '', ids: null };
 function outerDim(v) {
   if (ui.level !== 'sphere') return 1;
   let d = 1;
-  if (ui.selection && v.id !== ui.selection) d *= 0.3;
+  if (ui.selection && v.id !== ui.selection) {
+    if (chainCache.key !== ui.selection) {
+      const ids = new Set();
+      for (const entity of pathOf(ui.selection)) ids.add(entity.id);
+      chainCache = { key: ui.selection, ids };
+    }
+    // 上属的章节 / 课程跟着选中项一起亮，其余压暗。
+    d *= chainCache.ids.has(v.id) ? 1 : 0.3;
+  }
   const hits = ui.searchHits || [];
   if (ui.searchTerm && hits.length && !hits.includes(v.id)) d *= 0.18;
   return d;
